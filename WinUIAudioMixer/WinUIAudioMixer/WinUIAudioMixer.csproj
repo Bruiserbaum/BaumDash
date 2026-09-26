@@ -3,6 +3,11 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- Pinned explicitly: a stale obj/bin cache from an earlier publish can otherwise
+         cause the generated apphost to embed a self-contained marker while the publish
+         output itself is framework-dependent, making it search only its own folder for
+         the .NET runtime and fail with "No frameworks were found" even when installed. -->
+    <SelfContained>false</SelfContained>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -10,7 +15,7 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <AssemblyTitle>BaumDash</AssemblyTitle>
     <Product>BaumDash</Product>
-    <Version>2.9.3</Version>
+    <Version>2.9.4</Version>
   </PropertyGroup>
 
   <ItemGroup>
