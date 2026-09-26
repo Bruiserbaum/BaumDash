@@ -25,9 +25,44 @@ MinVersion=10.0.22621
 ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x64compatible
 
-; Self-contained — .NET runtime is bundled in the exe, no separate check needed.
+; Framework-dependent — requires the .NET 8 Desktop Runtime on the target machine.
 
 [Code]
+procedure CleanStaleRuntimeFiles();
+var
+  FindRec: TFindRec;
+  AppDir:  String;
+  Retries: Integer;
+begin
+  // Installs from before the framework-dependent switch left a full self-contained
+  // .NET runtime behind (hostfxr.dll, hostpolicy.dll, coreclr.dll, WPF assemblies, ...).
+  // A .NET apphost checks for hostfxr.dll next to itself BEFORE checking the
+  // system-wide install, so a stale local copy silently hijacks resolution and the
+  // app fails to launch with "No frameworks were found" even though .NET is present.
+  // [Files] only ever adds/overwrites, so these never got swept — wipe every top-level
+  // *.dll before the new build's own files (WebView2, MonoPosixHelper) are laid down.
+  AppDir := ExpandConstant('{app}');
+  if FindFirst(AppDir + '\*.dll', FindRec) then
+  begin
+    try
+      repeat
+        // A handle briefly held by AV real-time scanning (or the just-closed old
+        // process releasing it) can make the first attempt fail — retry a few times
+        // rather than silently leaving a stale hostfxr.dll/coreclr.dll behind.
+        Retries := 0;
+        while FileExists(AppDir + '\' + FindRec.Name) and (Retries < 10) do
+        begin
+          DeleteFile(AppDir + '\' + FindRec.Name);
+          if FileExists(AppDir + '\' + FindRec.Name) then Sleep(200);
+          Retries := Retries + 1;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   OldPath: String;
@@ -35,6 +70,8 @@ var
 begin
   if CurStep = ssInstall then
   begin
+    CleanStaleRuntimeFiles();
+
     // Remove old Program Files installation left by earlier admin-privilege installs
     OldPath := ExpandConstant('{pf}\BaumDash');
     if DirExists(OldPath) then
