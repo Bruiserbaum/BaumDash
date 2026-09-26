@@ -113,15 +113,20 @@ public sealed class MediaSessionService : IDisposable
         try
         {
             using var stream = await streamRef.OpenReadAsync();
-            var ms     = new MemoryStream();
             var reader = new DataReader(stream);
             var size   = (uint)stream.Size;
             await reader.LoadAsync(size);
             var buf = new byte[size];
             reader.ReadBytes(buf);
-            ms.Write(buf);
-            ms.Position = 0;
-            return new Bitmap(ms);
+
+            // Bitmap(Stream) can lazily keep referencing the stream's buffer instead of
+            // copying it eagerly, so the backing MemoryStream must outlive the Bitmap or
+            // GDI+ ends up pointing at GC'd memory (AccessViolationException down the line,
+            // often nowhere near this call site). Cloning forces a full pixel-data copy so
+            // the returned Bitmap has no dependency on the stream once we return.
+            using var ms  = new MemoryStream(buf);
+            using var raw = new Bitmap(ms);
+            return new Bitmap(raw);
         }
         catch { return null; }
     }
