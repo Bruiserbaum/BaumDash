@@ -15,7 +15,7 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <AssemblyTitle>BaumDash</AssemblyTitle>
     <Product>BaumDash</Product>
-    <Version>2.9.4</Version>
+    <Version>2.10.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

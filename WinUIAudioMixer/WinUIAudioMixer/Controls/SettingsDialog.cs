@@ -224,7 +224,7 @@ public sealed class SettingsDialog : Form
 
         // ── Tab buttons ───────────────────────────────────────────────────────
         string[] labels = { "GENERAL", "WEATHER", "DISCORD", "BAUM AI", "CHATGPT", "HOME ASST", "CALENDAR", "AUDIO FUN" };
-        int[]    widths = { 74, 78, 78, 108, 78, 92, 82, 88 };
+        int[]    widths = { 74, 78, 78, 88, 78, 92, 102, 88 };
         _tabBtns   = new Button[TabCount];
         _tabPanels = new Panel[TabCount];
 
