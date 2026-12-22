@@ -21,6 +21,7 @@ public sealed class MainForm : Form
     private readonly ChatGptService?          _chatGptSvc;
     private readonly GoogleCalendarService?   _calSvc;
     private readonly WeatherService?          _weatherSvc;
+    private readonly SoundboardService        _soundboardSvc   = new();
     private MediaSessionService?              _mediaSvc;
 
     // Panels
@@ -403,7 +404,7 @@ public sealed class MainForm : Form
         _devicePanel  = new AudioDevicePanel(_audioDeviceSvc) { Dock = DockStyle.Fill };
         _volumePanel  = new AppVolumePanel(_audioSessionSvc, _weatherSvc) { Dock = DockStyle.Fill };
         _mediaPanel   = new MediaPanel()                                 { Dock = DockStyle.Fill };
-        _discordPanel = new DiscordPanel(_discordSvc, _aiSvc, _chatGptSvc, _calSvc, _haSvc, _statusUrl) { Dock = DockStyle.Fill };
+        _discordPanel = new DiscordPanel(_discordSvc, _aiSvc, _chatGptSvc, _calSvc, _haSvc, _statusUrl, _soundboardSvc) { Dock = DockStyle.Fill };
 
         // Media control event wiring
         _mediaPanel.PlayPauseRequested += async () => { if (_mediaSvc != null) await _mediaSvc.TogglePlayPauseAsync(); };
@@ -570,6 +571,7 @@ public sealed class MainForm : Form
         {
             _devicePanel?.LoadDevices();
             _volumePanel?.LoadSessions();
+            _soundboardSvc.ApplyAsync();
         }
         catch (Exception ex)
         {
@@ -590,6 +592,7 @@ public sealed class MainForm : Form
             {
                 if (IsHandleCreated && !IsDisposed)
                     BeginInvoke(OnAudioChanged);
+                _soundboardSvc.RestartAsync();
             });
             // Give monitors time to re-enumerate, then fix window position
             Task.Delay(3000).ContinueWith(_ =>
@@ -985,6 +988,21 @@ public sealed class MainForm : Form
             "4. Paste the URL and give the calendar a name.\r\n" +
             "5. Click Save, restart, then use the CALENDAR tab.\r\n" +
             "\r\n" +
+            "AUDIO FUN — SOUNDS IN YOUR MIC\r\n" +
+            "─────────────────────────────────────────────────\r\n" +
+            "1. Install VB-CABLE (free) from vb-audio.com/Cable, then\r\n" +
+            "   restart the PC. It adds a virtual microphone to Windows.\r\n" +
+            "2. If Windows switched your default speaker or mic to CABLE,\r\n" +
+            "   switch both back in the AUDIO DEVICES panel.\r\n" +
+            "3. Open the AUDIO FUN tab and tap MIC FEED to turn it on.\r\n" +
+            "4. In Discord → Voice & Video, set Input Device to CABLE\r\n" +
+            "   Output and set Noise Suppression to None. Otherwise\r\n" +
+            "   Discord filters out applause as background noise.\r\n" +
+            "• Discord hears you through BaumDash from then on. If\r\n" +
+            "  BaumDash is closed, switch Discord back to your real mic.\r\n" +
+            "• Tap + to add MP3 or WAV files. Right-click (or press and\r\n" +
+            "  hold) a sound to remove it.\r\n" +
+            "\r\n" +
             "BACKUP & RESTORE\r\n" +
             "─────────────────────────────────────────────────\r\n" +
             "Use Export… / Import… buttons at the bottom of Settings\r\n" +
@@ -1066,6 +1084,7 @@ public sealed class MainForm : Form
             _chatGptSvc    ?.Dispose();
             _weatherSvc    ?.Dispose();
             _mediaSvc      ?.Dispose();
+            _soundboardSvc .Dispose();
         }
         base.Dispose(disposing);
     }

@@ -18,7 +18,7 @@ public sealed class DiscordPanel : UserControl
     // State
     private DiscordConnectionState _connState  = DiscordConnectionState.Disconnected;
     private List<DiscordMember>    _members    = new();
-    private enum                   ActiveTab   { Discord, Ai, ChatGpt, Pc, Calendar, Ha, Apps, Status }
+    private enum                   ActiveTab   { Discord, Ai, ChatGpt, Pc, Calendar, Ha, Apps, Status, Fun }
     private ActiveTab              _activeTab  = ActiveTab.Discord;
     private bool                   _aiWelcomed = false;
 
@@ -31,6 +31,9 @@ public sealed class DiscordPanel : UserControl
     private readonly Button _tabHa;
     private readonly Button _tabApps;
     private readonly Button _tabStatus;
+    private readonly Button _tabFun;
+    // Tracked here because Button.Visible also reads false while the window itself is hidden
+    private readonly HashSet<Button> _hiddenTabs = new();
 
     // Status panel
     private readonly Panel    _statusPanel;
@@ -99,6 +102,9 @@ public sealed class DiscordPanel : UserControl
     // App shortcuts panel
     private readonly AppShortcutsPanel _appsPanel;
 
+    // Audio Fun soundboard panel (null when no soundboard service was supplied)
+    private readonly SoundboardPanel? _funPanel;
+
     // Layout constants
     private const int TabBarH     = 54;
     private const int VoiceListY  = 108 + TabBarH;              // 162
@@ -106,7 +112,7 @@ public sealed class DiscordPanel : UserControl
     private const int ChatHeaderY = VoiceListY + VoiceListH + 12; // 334
     private const int ChatY       = ChatHeaderY + 30;             // 364
 
-    public DiscordPanel(DiscordService discord, AnythingLLMService? aiSvc = null, ChatGptService? chatGptSvc = null, GoogleCalendarService? calSvc = null, HomeAssistantService? haSvc = null, string? statusUrl = null)
+    public DiscordPanel(DiscordService discord, AnythingLLMService? aiSvc = null, ChatGptService? chatGptSvc = null, GoogleCalendarService? calSvc = null, HomeAssistantService? haSvc = null, string? statusUrl = null, SoundboardService? soundboardSvc = null)
     {
         _discord     = discord;
         _aiSvc       = aiSvc;
@@ -142,6 +148,9 @@ public sealed class DiscordPanel : UserControl
 
         _tabStatus = MakeTabButton("Status", active: false);
         _tabStatus.Click += (_, _) => SwitchTab(ActiveTab.Status);
+
+        _tabFun = MakeTabButton("Audio Fun", active: false);
+        _tabFun.Click += (_, _) => SwitchTab(ActiveTab.Fun);
 
         // ── Discord controls ──────────────────────────────────────────────────
         bool configured = discord.IsConfigured;
@@ -283,6 +292,12 @@ public sealed class DiscordPanel : UserControl
         // App shortcuts panel
         _appsPanel = new AppShortcutsPanel { Visible = false };
 
+        // Audio Fun soundboard panel
+        if (soundboardSvc != null)
+            _funPanel = new SoundboardPanel(soundboardSvc) { Visible = false };
+        else
+            HideTab(_tabFun, true);
+
         // ── Status panel ──────────────────────────────────────────────────────
         _statusUrl    = statusUrl ?? "";
         _statusWebView = new WebView2
@@ -304,9 +319,10 @@ public sealed class DiscordPanel : UserControl
         {
             _statusLabel, _connectButton, _refreshButton, _micButton, _streamButton,
             _memberListPanel, _chatBox,
-            _tabDiscord, _tabAi, _tabChatGpt, _tabPc, _tabCalendar, _tabHa, _tabApps, _tabStatus,
+            _tabDiscord, _tabAi, _tabChatGpt, _tabPc, _tabCalendar, _tabHa, _tabApps, _tabStatus, _tabFun,
             _aiPanel, _chatGptPanel, _pcPanel, _calendarPanel, _haPanel, _appsPanel, _statusPanel,
         });
+        if (_funPanel != null) Controls.Add(_funPanel);
 
         if (configured)
             HandleCreated += (_, _) => BeginInvoke(OnConnectClick, this, EventArgs.Empty);
@@ -342,11 +358,20 @@ public sealed class DiscordPanel : UserControl
             var tabDefs = new (Button btn, int width)[]
             {
                 (_tabDiscord,  84), (_tabAi,      80), (_tabChatGpt, 84),
-                (_tabPc,       80), (_tabCalendar, 90), (_tabHa,     102), (_tabApps, 62), (_tabStatus, 68),
+                (_tabPc,       80), (_tabCalendar, 90), (_tabHa,     102), (_tabApps, 62), (_tabStatus, 68), (_tabFun, 92),
             };
-            foreach (var (btn, bw) in tabDefs)
+
+            // At 1920 wide the full set of tabs is wider than the panel — shrink to fit
+            var   shown = tabDefs.Where(t => !_hiddenTabs.Contains(t.btn)).ToArray();
+            int   gaps  = 6 * Math.Max(0, shown.Length - 1);
+            float scale = Math.Min(1f, (float)Math.Max(1, cw - gaps) / Math.Max(1, shown.Sum(t => t.width)));
+            var   font  = scale < 1f ? AppTheme.FontButton : AppTheme.FontPanelSub;
+            foreach (var (btn, width) in shown)
             {
-                if (btn.Visible) { btn.SetBounds(tx, 8, bw, 38); tx += bw + 6; }
+                int bw = (int)(width * scale);
+                btn.Font = font;
+                btn.SetBounds(tx, 8, bw, 38);
+                tx += bw + 6;
             }
         }
 
@@ -371,6 +396,7 @@ public sealed class DiscordPanel : UserControl
         _haPanel       .SetBounds(0, TabBarH, w, h - TabBarH);
         _appsPanel     .SetBounds(0, TabBarH, w, h - TabBarH);
         _statusPanel   .SetBounds(0, TabBarH, w, h - TabBarH);
+        _funPanel     ?.SetBounds(0, TabBarH, w, h - TabBarH);
         _statusWebView .SetBounds(0, 0, w, h - TabBarH);
         LayoutPcPanel();
 
@@ -404,6 +430,7 @@ public sealed class DiscordPanel : UserControl
         bool ha       = tab == ActiveTab.Ha;
         bool apps     = tab == ActiveTab.Apps;
         bool status   = tab == ActiveTab.Status;
+        bool fun      = tab == ActiveTab.Fun;
 
         _aiPanel       .Visible = ai;
         _chatGptPanel  .Visible = gpt;
@@ -412,6 +439,7 @@ public sealed class DiscordPanel : UserControl
         _haPanel       .Visible = ha;
         _appsPanel     .Visible = apps;
         _statusPanel   .Visible = status;
+        if (_funPanel != null) _funPanel.Visible = fun;
 
         bool connected = _connState == DiscordConnectionState.Connected;
         _statusLabel    .Visible = discord;
@@ -432,6 +460,7 @@ public sealed class DiscordPanel : UserControl
             (_tabHa,       ha),
             (_tabApps,     apps),
             (_tabStatus,   status),
+            (_tabFun,      fun),
         })
         {
             btn.BackColor = active ? AppTheme.BgCard     : Color.Transparent;
@@ -1565,7 +1594,7 @@ public sealed class DiscordPanel : UserControl
 
     /// <summary>
     /// Shows/hides Discord panel tabs based on the supplied list of names to hide.
-    /// Tab names: "Discord", "AI Chat", "ChatGPT", "PC Perf", "Calendar", "Home Asst", "Apps", "Status"
+    /// Tab names: "Discord", "AI Chat", "ChatGPT", "PC Perf", "Calendar", "Home Asst", "Apps", "Status", "Audio Fun"
     /// </summary>
     public void ApplyTabVisibility(IReadOnlyList<string> hiddenTabs)
     {
@@ -1579,20 +1608,28 @@ public sealed class DiscordPanel : UserControl
             ("Home Asst", _tabHa,       ActiveTab.Ha),
             ("Apps",      _tabApps,     ActiveTab.Apps),
             ("Status",    _tabStatus,   ActiveTab.Status),
+            ("Audio Fun", _tabFun,      ActiveTab.Fun),
         };
 
         foreach (var (name, btn, _) in map)
-            btn.Visible = !hiddenTabs.Contains(name);
+            HideTab(btn, hiddenTabs.Contains(name) || (btn == _tabFun && _funPanel == null));
 
         // If the active tab was hidden, switch to the first visible tab
         var current = map.FirstOrDefault(m => m.tab == _activeTab);
-        if (current != default && !current.btn.Visible)
+        if (current != default && _hiddenTabs.Contains(current.btn))
         {
-            var first = map.FirstOrDefault(m => m.btn.Visible);
+            var first = map.FirstOrDefault(m => !_hiddenTabs.Contains(m.btn));
             if (first != default) SwitchTab(first.tab);
         }
 
         LayoutAll();
+    }
+
+    private void HideTab(Button tab, bool hide)
+    {
+        tab.Visible = !hide;
+        if (hide) _hiddenTabs.Add(tab);
+        else      _hiddenTabs.Remove(tab);
     }
 
     private static Button MakeTabButton(string text, bool active) =>

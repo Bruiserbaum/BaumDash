@@ -41,7 +41,7 @@ public sealed class SettingsDialog : Form
     private RadioButton? _rbChannelStable, _rbChannelDev;
 
     // Discord tab visibility
-    private static readonly string[] DiscordTabNames = { "Discord", "AI Chat", "ChatGPT", "PC Perf", "Calendar", "Home Asst", "Apps", "Status" };
+    private static readonly string[] DiscordTabNames = { "Discord", "AI Chat", "ChatGPT", "PC Perf", "Calendar", "Home Asst", "Apps", "Status", "Audio Fun" };
     private CheckBox[]? _discordTabCheckboxes;
     private TextBox?    _statusUrlBox;
     private TextBox?     _bgPathBox;
@@ -1050,17 +1050,11 @@ public sealed class SettingsDialog : Form
         AddSectionLabel(scroll, "DISCORD PANEL TABS  (uncheck to hide)", ref y);
 
         _discordTabCheckboxes = new CheckBox[DiscordTabNames.Length];
-        // Row 1: first 4 tabs; Row 2: last 4 tabs
-        int tabRow1Y = y;
-        int tabRow2Y = y + 26;
-        int[] row1Cols = { 0, 1, 2, 3 };
-        int[] row2Cols = { 4, 5, 6, 7 };
-        int colW = (FieldW - FieldX) / 4;
+        const int tabsPerRow = 5;
+        int colW = (FieldW - FieldX) / tabsPerRow;
 
         for (int i = 0; i < DiscordTabNames.Length; i++)
         {
-            int col = i < 4 ? i : i - 4;
-            int rowY = i < 4 ? tabRow1Y : tabRow2Y;
             var chk = new CheckBox
             {
                 Text      = DiscordTabNames[i],
@@ -1068,14 +1062,14 @@ public sealed class SettingsDialog : Form
                 Font      = AppTheme.FontLabel,
                 ForeColor = AppTheme.TextPrimary,
                 BackColor = Color.Transparent,
-                Location  = new Point(FieldX + col * colW, rowY),
+                Location  = new Point(FieldX + i % tabsPerRow * colW, y + i / tabsPerRow * 26),
                 Size      = new Size(colW, 22),
                 Cursor    = Cursors.Hand,
             };
             _discordTabCheckboxes[i] = chk;
             scroll.Controls.Add(chk);
         }
-        y = tabRow2Y + 26;
+        y += (DiscordTabNames.Length + tabsPerRow - 1) / tabsPerRow * 26;
 
         // ── Status Page URL ───────────────────────────────────────────────────
         y += 2;
@@ -1681,6 +1675,7 @@ public sealed class SettingsDialog : Form
         "app-shortcuts.json",
         "general-config.json",
         "weather-config.json",
+        "soundboard-config.json",
     };
 
     // Key used to embed secrets in the backup JSON

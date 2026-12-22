@@ -47,7 +47,7 @@ BaumDash is a fixed 4-column panel:
 
 ### Right Panel — Tabs
 
-The right panel contains 8 tabs. Each tab can be shown or hidden from Settings.
+The right panel contains 9 tabs. Each tab can be shown or hidden from Settings.
 
 | Tab | What it does |
 |-----|-------------|
@@ -59,6 +59,7 @@ The right panel contains 8 tabs. Each tab can be shown or hidden from Settings.
 | **Home Asst** | Toggle lights and switches, view live sensor readings via Home Assistant |
 | **Apps** | Customisable app launcher grid — add any installed app as a tile |
 | **Status** | Embedded browser (WebView2) showing any URL — useful for status dashboards |
+| **Audio Fun** | Soundboard that plays applause, air horn, rimshot and other reactions into your mic feed |
 
 ---
 
@@ -93,6 +94,22 @@ The right panel contains 8 tabs. Each tab can be shown or hidden from Settings.
 ### Security
 - Discord, ChatGPT, AnythingLLM, and Home Assistant credentials are stored encrypted in `baum-secure.dat` using **Windows DPAPI** — only the current user on this machine can decrypt them
 - Non-sensitive settings (URLs, entity IDs, layout preferences) remain in plain JSON for easy manual editing
+
+### Audio Fun (soundboard)
+Windows can't add sound to a real microphone, so BaumDash mixes your mic and the sounds together and sends the result to a virtual one. One-time setup:
+
+1. Install [VB-CABLE](https://vb-audio.com/Cable/) (free) and restart the PC.
+2. If Windows made CABLE the default speaker or microphone, switch both back in the Audio Devices panel.
+3. Open the **Audio Fun** tab and turn on **MIC FEED**. It resumes by itself on later launches.
+4. In Discord → Voice & Video, set **Input Device** to `CABLE Output` and **Noise Suppression** to `None`. Otherwise Discord filters out applause as background noise.
+
+- 12 starter sounds are built in. **+** adds your own (MP3, WAV, M4A, WMA or FLAC, up to 60 seconds), with loudness evened out automatically
+- Right-click or press and hold a sound to remove it. Right-click **+** to restore starter sounds
+- **HEAR IT** also plays sounds on your own speakers. With the mic feed off, sounds only play there
+- The mic mute button silences your voice but not the sounds
+- Discord hears you through BaumDash, so switch its input back to your real mic if BaumDash isn't running
+- While the mic feed is on, Windows may not go to sleep by itself
+- Settings backups include the sound list but not the audio files you added
 
 ---
 
@@ -131,7 +148,7 @@ Open with the **⚙** button. Seven tabs:
 | Release Channel | Stable (recommended) or Dev (pre-release builds) |
 | Background Image | Optional wallpaper behind all panels with blend mode and opacity |
 | Status Page URL | URL displayed in the Status tab |
-| Discord Panel Tabs | Show/hide any of the 8 right-panel tabs |
+| Discord Panel Tabs | Show/hide any of the 9 right-panel tabs |
 
 #### Weather
 Configure location (latitude/longitude) and unit (°F / °C).
@@ -164,6 +181,7 @@ Add one or more calendars with a **name** and **iCal URL**. Google Calendar iCal
 | `anythingllm-config.json` | Server URL and workspace slug |
 | `gcalendar-config.json` | Calendar names and iCal URLs |
 | `app-shortcuts.json` | App launcher tile list |
+| `soundboard-config.json` | Audio Fun devices, volume and sound list (added files are copied to `sounds\`) |
 | `baum-secure.dat` | Encrypted credentials (DPAPI — do not share) |
 | `window-state.json` | Last window position and size |
 
