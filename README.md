@@ -139,6 +139,8 @@ Configure location (latitude/longitude) and unit (°F / °C).
 #### Discord
 Enter your Discord **Client ID** and **Client Secret** from [discord.com/developers](https://discord.com/developers/applications). A reauthorise button is available if the stored token expires.
 
+**Server to Show** picks which of your servers the Discord tab displays: its name in the header and its messages in the feed. *Automatic* follows your current voice channel and shows messages from every server. The voice member list always shows the channel you are in.
+
 #### AnythingLLM
 Enter your local AnythingLLM **server URL**, **API key**, and **workspace slug**.
 

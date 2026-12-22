@@ -39,7 +39,8 @@ public sealed class DiscordService : IDisposable
     private readonly ConcurrentDictionary<string, string> _channelGuildCache = new(); // channelId → guildId
     private readonly ConcurrentDictionary<string, string> _guildNames        = new(); // guildId → name
 
-    // Recent message history (last 10) — shown in chat box on connect
+    // Recent message history across all servers — shown in chat box on connect or server change
+    private const int MaxHistory = 200;
     private readonly List<DiscordMessage> _messageHistory = new();
     private readonly object _historyLock = new();
 
@@ -50,6 +51,8 @@ public sealed class DiscordService : IDisposable
     private bool    _selfStreaming;
     private string? _currentChannelId;
     private string? _currentUserId;
+    private string? _voiceGuildId;   // server of the voice channel we're in, if any
+    private volatile DiscordServerPreference _preferredServer = DiscordServerPreference.Automatic;
     private TaskCompletionSource<bool>? _connectTcs;
 
     public event Action<DiscordConnectionState>? ConnectionStateChanged;
@@ -64,6 +67,50 @@ public sealed class DiscordService : IDisposable
     public bool    IsStreaming       => _selfStreaming;
     public string? CurrentGuildName  { get; private set; }
     public List<DiscordMember> VoiceMembers { get; private set; } = new();
+
+    /// <summary>The user's servers known so far (id → name).</summary>
+    public IReadOnlyDictionary<string, string> Servers => new Dictionary<string, string>(_guildNames);
+
+    /// <summary>
+    /// Server to show. Set to <see cref="DiscordServerPreference.Automatic"/> to follow the
+    /// current voice channel and show messages from every server.
+    /// </summary>
+    public DiscordServerPreference PreferredServer
+    {
+        get => _preferredServer;
+        set
+        {
+            _preferredServer = value;
+            GuildChanged?.Invoke(DisplayServerName);
+        }
+    }
+
+    /// <summary>
+    /// Text for the Discord tab header: the chosen server, plus the voice server when the
+    /// user is in voice somewhere else.
+    /// </summary>
+    public string? DisplayServerName
+    {
+        get
+        {
+            var preferred = _preferredServer;
+            if (preferred.IsAutomatic) return CurrentGuildName;
+
+            var name = _guildNames.TryGetValue(preferred.Id, out var known) ? known
+                     : !string.IsNullOrEmpty(preferred.Name)                ? preferred.Name
+                     : preferred.Id;
+            return _voiceGuildId != null && _voiceGuildId != preferred.Id
+                ? $"{name}  (in voice on {CurrentGuildName})"
+                : name;
+        }
+    }
+
+    /// <summary>True if the message belongs to the chosen server, or to no server (e.g. a DM).</summary>
+    public bool IsFromShownServer(DiscordMessage msg)
+    {
+        var preferred = _preferredServer;
+        return preferred.IsAutomatic || string.IsNullOrEmpty(msg.GuildId) || msg.GuildId == preferred.Id;
+    }
 
     public IReadOnlyList<DiscordMessage> RecentMessages
     {
@@ -214,8 +261,8 @@ public sealed class DiscordService : IDisposable
         if (CurrentGuildName == null && _guildNames.Count > 0)
         {
             CurrentGuildName = _guildNames.Values.First();
-            GuildChanged?.Invoke(CurrentGuildName);
         }
+        GuildChanged?.Invoke(DisplayServerName);   // real server names are known from here on
         await TrySubscribeAsync("NOTIFICATION_CREATE",  new JsonObject());
         await TrySubscribeAsync("VOICE_SETTINGS_UPDATE", new JsonObject());
         await TrySubscribeAsync("VOICE_CHANNEL_SELECT",  new JsonObject());
@@ -228,7 +275,8 @@ public sealed class DiscordService : IDisposable
     /// </summary>
     private async Task SubscribeToGuildTextChannelsAsync()
     {
-        foreach (var guildId in _guildNames.Keys)
+        // Chosen server first, so its messages start arriving without waiting for the rest
+        foreach (var guildId in _guildNames.Keys.OrderByDescending(id => id == _preferredServer.Id))
         {
             try
             {
@@ -607,7 +655,7 @@ public sealed class DiscordService : IDisposable
         lock (_historyLock)
         {
             _messageHistory.Add(msg);
-            if (_messageHistory.Count > 10)
+            if (_messageHistory.Count > MaxHistory)
                 _messageHistory.RemoveAt(0);
         }
     }
@@ -673,8 +721,9 @@ public sealed class DiscordService : IDisposable
             _currentChannelId = null;
             VoiceMembers      = new();
             CurrentGuildName  = null;
+            _voiceGuildId     = null;
             VoiceStateChanged?.Invoke(VoiceMembers);
-            GuildChanged?.Invoke(null);
+            GuildChanged?.Invoke(DisplayServerName);
             return;
         }
 
@@ -751,7 +800,12 @@ public sealed class DiscordService : IDisposable
                 if (!string.IsNullOrEmpty(guildId)) _channelGuildCache[channelId] = guildId;
             }
 
-            if (string.IsNullOrEmpty(guildId)) return;
+            if (string.IsNullOrEmpty(guildId))   // DM or group call
+            {
+                _voiceGuildId = null;
+                GuildChanged?.Invoke(DisplayServerName);
+                return;
+            }
 
             if (!_guildNames.TryGetValue(guildId, out var name))
             {
@@ -761,7 +815,8 @@ public sealed class DiscordService : IDisposable
             }
 
             CurrentGuildName = name;
-            GuildChanged?.Invoke(CurrentGuildName);
+            _voiceGuildId    = guildId;
+            GuildChanged?.Invoke(DisplayServerName);
         }
         catch { }
     }
@@ -802,6 +857,12 @@ public sealed class DiscordService : IDisposable
     }
 
     public Task ToggleMicMuteAsync() => SetMicMuteAsync(!_micMuted);
+
+    /// <summary>Re-queries the list of servers the user belongs to.</summary>
+    public async Task RefreshServersAsync()
+    {
+        if (State == DiscordConnectionState.Connected) await PopulateGuildNamesAsync();
+    }
 
     /// <summary>Re-queries the current voice channel members and mic/stream state.</summary>
     public async Task RefreshVoiceAsync()
@@ -895,8 +956,9 @@ public sealed class DiscordService : IDisposable
                 _currentChannelId = null;
                 VoiceMembers      = new();
                 CurrentGuildName  = null;
+                _voiceGuildId     = null;
                 VoiceStateChanged?.Invoke(VoiceMembers);
-                GuildChanged?.Invoke(null);
+                GuildChanged?.Invoke(DisplayServerName);
             }
             else
             {
@@ -999,6 +1061,7 @@ public sealed class DiscordService : IDisposable
         _pipe?.Close();
         _pipe = null;
         CurrentGuildName  = null;
+        _voiceGuildId     = null;
         _selfStreaming     = false;
         _currentChannelId = null;
         SetState(DiscordConnectionState.Disconnected);

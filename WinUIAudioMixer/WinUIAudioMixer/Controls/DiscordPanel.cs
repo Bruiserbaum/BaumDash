@@ -13,7 +13,6 @@ public sealed class DiscordPanel : UserControl
 {
     private readonly DiscordService       _discord;
     private readonly AnythingLLMService?  _aiSvc;
-    private readonly string?              _guildFilter;
 
     // State
     private DiscordConnectionState _connState  = DiscordConnectionState.Disconnected;
@@ -112,7 +111,7 @@ public sealed class DiscordPanel : UserControl
         _aiSvc       = aiSvc;
         _chatGptSvc  = chatGptSvc;
         _haSvc       = haSvc;
-        _guildFilter = LoadGuildFilter();
+        _discord.PreferredServer = DiscordServerPreference.Load();
 
         BackColor = AppTheme.BgPanel;
         SetStyle(ControlStyles.OptimizedDoubleBuffer |
@@ -782,7 +781,7 @@ public sealed class DiscordPanel : UserControl
             // Apply current service state to buttons immediately (don't wait for events)
             OnMicMuteChanged(_discord.IsMicMuted);
             OnStreamingStateChanged(_discord.IsStreaming);
-            PopulateChatHistory();
+            PopulateChatHistory(maxMessages: 10);
         }
         Invalidate();
     }
@@ -796,9 +795,12 @@ public sealed class DiscordPanel : UserControl
         finally { _chatBox.ReadOnly = true; }
     }
 
-    private void PopulateChatHistory()
+    private void PopulateChatHistory(int maxMessages)
     {
-        var recent = _discord.RecentMessages;
+        var recent = _discord.RecentMessages
+            .Where(_discord.IsFromShownServer)
+            .TakeLast(maxMessages)
+            .ToList();
         if (recent.Count == 0) return;
 
         ChatAppend(() =>
@@ -830,9 +832,9 @@ public sealed class DiscordPanel : UserControl
         _statusLabel.Text = _connState switch
         {
             DiscordConnectionState.Connecting => "Connecting…",
-            DiscordConnectionState.Connected  => string.IsNullOrEmpty(_discord.CurrentGuildName)
+            DiscordConnectionState.Connected  => string.IsNullOrEmpty(_discord.DisplayServerName)
                                                     ? "Connected"
-                                                    : $"● {_discord.CurrentGuildName}",
+                                                    : $"● {_discord.DisplayServerName}",
             DiscordConnectionState.Error      => "Failed – Discord not running?",
             _                                 => "Not connected",
         };
@@ -896,10 +898,7 @@ public sealed class DiscordPanel : UserControl
     {
         if (InvokeRequired) { BeginInvoke(() => OnMessageReceived(msg)); return; }
 
-        if (_guildFilter != null &&
-            !string.IsNullOrEmpty(msg.GuildId) &&
-            msg.GuildId != _guildFilter)
-            return;
+        if (!_discord.IsFromShownServer(msg)) return;
 
         ChatAppend(() =>
         {
@@ -1555,12 +1554,15 @@ public sealed class DiscordPanel : UserControl
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static string? LoadGuildFilter()
+    /// <summary>Applies the saved Discord server choice at runtime (called after settings save).</summary>
+    public void ApplyServerPreference()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "discord-server-id.txt");
-        if (!File.Exists(path)) return null;
-        var id = File.ReadAllText(path).Trim();
-        return string.IsNullOrEmpty(id) ? null : id;
+        var preference = DiscordServerPreference.Load();
+        if (preference.Id == _discord.PreferredServer.Id) return;
+
+        _discord.PreferredServer = preference;   // raises GuildChanged, which updates the header
+        ChatAppend(_chatBox.Clear);
+        PopulateChatHistory(maxMessages: int.MaxValue);
     }
 
     /// <summary>

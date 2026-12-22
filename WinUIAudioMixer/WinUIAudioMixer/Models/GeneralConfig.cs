@@ -22,4 +22,8 @@ public sealed class GeneralConfig
     public string ReleaseChannel { get; set; } = "stable";
     /// <summary>URL of the BaumLab status page shown in the Status tab.</summary>
     public string StatusUrl { get; set; } = "";
+    /// <summary>Discord server shown in the Discord tab. Null = never chosen, "" = automatic.</summary>
+    public string? DiscordServerId   { get; set; }
+    /// <summary>Name of that server, so it can be displayed before Discord connects.</summary>
+    public string  DiscordServerName { get; set; } = "";
 }
