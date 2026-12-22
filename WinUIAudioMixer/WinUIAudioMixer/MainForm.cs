@@ -495,7 +495,7 @@ public sealed class MainForm : Form
 
     private void OnSettingsClick(object? sender, EventArgs e)
     {
-        using var dlg = new SettingsDialog();
+        using var dlg = new SettingsDialog(_discordSvc);
         dlg.ShowDialog(this);
         ApplySettingsRefresh();
     }
@@ -521,6 +521,7 @@ public sealed class MainForm : Form
                     ApplyLayout(cfg.LayoutProfile ?? "auto");
                     _discordPanel?.ApplyTabVisibility(cfg.HiddenDiscordTabs ?? new List<string>());
                     _discordPanel?.SetStatusUrl(cfg.StatusUrl ?? "");
+                    _discordPanel?.ApplyServerPreference();
                 }
             }
         }
@@ -933,6 +934,9 @@ public sealed class MainForm : Form
             "• If voice members show 0 or state is wrong, open\r\n" +
             "  Settings → DISCORD → click Reauthorize Discord, then\r\n" +
             "  reconnect and click Authorize in the Discord popup.\r\n" +
+            "• To choose which server the tab shows, open Settings →\r\n" +
+            "  DISCORD → Server to Show. Automatic follows your voice\r\n" +
+            "  channel and shows messages from every server.\r\n" +
             "• The MESSAGES box shows incoming notifications (DMs,\r\n" +
             "  mentions) and voice-channel text chat in real time.\r\n" +
             "  History is kept for the current session only.\r\n" +

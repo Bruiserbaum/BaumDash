@@ -12,6 +12,8 @@ public sealed class SettingsDialog : Form
 
     private readonly TextBox _discordClientId;
     private readonly TextBox _discordClientSecret;
+    private readonly Services.DiscordService _discordSvc;
+    private readonly ComboBox _discordServerCombo;
 
     private readonly TextBox _aiUrl, _aiKey, _aiWorkspace;
 
@@ -204,8 +206,10 @@ public sealed class SettingsDialog : Form
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
-    public SettingsDialog()
+    public SettingsDialog(Services.DiscordService discordSvc)
     {
+        _discordSvc = discordSvc;
+
         Text            = "BaumDash – Settings";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         BackColor       = AppTheme.BgDeep;
@@ -254,6 +258,7 @@ public sealed class SettingsDialog : Form
         (_weatherLat, _weatherLon, _weatherUnit) = BuildWeatherPanel(_tabPanels[1]);
         (_discordClientId, _discordClientSecret) = BuildDiscordPanel(_tabPanels[2]);
         AddDiscordAuthSection(_tabPanels[2]);
+        _discordServerCombo = BuildDiscordServerSection(_tabPanels[2]);
         (_aiUrl, _aiKey, _aiWorkspace) = BuildAiPanel(_tabPanels[3]);
         (_gptKey, _gptModel) = BuildGptPanel(_tabPanels[4]);
         (_haUrl, _haToken, _haLights, _haSensors, _haSwitches) = BuildHaPanel(_tabPanels[5]);
@@ -618,6 +623,65 @@ public sealed class SettingsDialog : Form
         };
         p.Controls.Add(btnReauth);
         AddHint(p, "Needed after upgrading or if Discord voice members stop showing.", ref y);
+    }
+
+    /// <summary>One entry in the Discord server dropdown. An empty Id is the automatic choice.</summary>
+    private sealed record ServerChoice(string Id, string Name)
+    {
+        public override string ToString() =>
+            Id.Length == 0 ? "Automatic (follow my voice channel)"
+            : string.IsNullOrEmpty(Name) ? $"Server {Id}"
+            : Name;
+    }
+
+    private ComboBox BuildDiscordServerSection(Panel p)
+    {
+        int y = 310; // below AUTHENTICATION section
+        AddSectionLabel(p, "SERVER TO SHOW", ref y);
+
+        var combo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            BackColor     = AppTheme.BgCard,
+            ForeColor     = AppTheme.TextPrimary,
+            Font          = AppTheme.FontLabel,
+            Location      = new Point(FieldX, y),
+            Size          = new Size(360, 26),
+        };
+        p.Controls.Add(combo);
+        y += 34;
+
+        AddHint(p, "Sets the server name and messages on the Discord tab. Connect to Discord to list your servers.", ref y);
+
+        var saved = Services.DiscordServerPreference.Load();
+        FillServerCombo(combo, new ServerChoice(saved.Id, saved.Name));
+
+        // Pick up servers joined since BaumDash connected
+        Shown += async (_, _) =>
+        {
+            await _discordSvc.RefreshServersAsync();
+            if (IsDisposed || combo.DroppedDown) return;
+            FillServerCombo(combo, (ServerChoice)combo.SelectedItem!);
+        };
+        return combo;
+    }
+
+    /// <summary>Lists the user's servers, keeping <paramref name="selected"/> even if it isn't among them.</summary>
+    private void FillServerCombo(ComboBox combo, ServerChoice selected)
+    {
+        var choices = _discordSvc.Servers
+            .Select(s => new ServerChoice(s.Key, s.Value))
+            .OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        if (selected.Id.Length > 0 && choices.All(c => c.Id != selected.Id))
+            choices.Insert(0, selected);
+        choices.Insert(0, new ServerChoice("", ""));
+
+        combo.BeginUpdate();
+        combo.Items.Clear();
+        combo.Items.AddRange(choices.ToArray<object>());
+        combo.SelectedIndex = choices.FindIndex(c => c.Id == selected.Id);
+        combo.EndUpdate();
     }
 
     private static (TextBox url, TextBox key, TextBox workspace) BuildAiPanel(Panel p)
@@ -1587,6 +1651,8 @@ public sealed class SettingsDialog : Form
                         hiddenTabs.Add(DiscordTabNames[i]);
             }
 
+            var discordServer = (ServerChoice)_discordServerCombo.SelectedItem!;
+
             string statusUrl = _statusUrlBox?.Text.Trim() ?? "";
 
             File.WriteAllText(Path.Combine(dir, "general-config.json"),
@@ -1602,6 +1668,8 @@ public sealed class SettingsDialog : Form
                     HiddenDiscordTabs = hiddenTabs,
                     ReleaseChannel    = channel,
                     StatusUrl         = statusUrl,
+                    DiscordServerId   = discordServer.Id,
+                    DiscordServerName = discordServer.Name,
                 }, opts));
 
             // Apply channel immediately without restart
