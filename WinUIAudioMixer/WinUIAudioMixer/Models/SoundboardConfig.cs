@@ -8,10 +8,8 @@ public sealed class SoundboardConfig
     public bool   HearIt   { get; set; } = true;
     /// <summary>Sound level, 0–1. Does not affect the microphone.</summary>
     public float  Volume   { get; set; } = 0.8f;
-    /// <summary>Device ID of the real microphone. Empty = Windows default.</summary>
-    public string MicId    { get; set; } = "";
-    /// <summary>Device ID of the virtual cable. Empty = first one found.</summary>
-    public string OutputId { get; set; } = "";
+    /// <summary>Point Discord's input at the virtual cable whenever the feed is live.</summary>
+    public bool   SwitchDiscord { get; set; }
     /// <summary>Starter sounds the user removed from the grid.</summary>
     public List<string>      HiddenSounds { get; set; } = new();
     public List<CustomSound> CustomSounds { get; set; } = new();

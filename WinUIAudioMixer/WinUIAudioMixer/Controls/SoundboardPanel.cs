@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using WinUIAudioMixer.Models;
 using WinUIAudioMixer.Services;
@@ -10,18 +9,14 @@ namespace WinUIAudioMixer.Controls;
 /// </summary>
 public sealed class SoundboardPanel : UserControl
 {
-    private const string CableUrl = "https://vb-audio.com/Cable/";
-
     private readonly SoundboardService _svc;
 
     private readonly Label           _statusLabel;
     private readonly Button          _feedButton;
     private readonly Button          _stopButton;
     private readonly Button          _hearButton;
-    private readonly Button          _cableButton;
+    private readonly Button          _setupButton;
     private readonly DarkSlider      _volumeSlider;
-    private readonly DeviceRow       _micRow;
-    private readonly DeviceRow       _cableRow;
     private readonly FlowLayoutPanel _grid;
     private readonly ToolTip         _tips = new();
 
@@ -29,6 +24,8 @@ public sealed class SoundboardPanel : UserControl
     private readonly System.Windows.Forms.Timer _progressTimer = new() { Interval = 60 };
     // A failed tap or import shows here until the next status change
     private string? _notice;
+
+    public event Action? SetupRequested;
 
     public SoundboardPanel(SoundboardService svc)
     {
@@ -66,31 +63,26 @@ public sealed class SoundboardPanel : UserControl
         };
         _tips.SetToolTip(_hearButton, "Play sounds on your own speakers too while the mic feed is on");
 
-        _cableButton = MakeButton("GET VB-CABLE", AppTheme.Accent);
-        _cableButton.Click += (_, _) => OpenUrl(CableUrl);
+        _setupButton = MakeButton("⚙  SETUP", AppTheme.BgCard);
+        _setupButton.Click += (_, _) => SetupRequested?.Invoke();
 
         _volumeSlider = new DarkSlider { Value = _svc.Config.Volume };
         _volumeSlider.ValueChanged += (_, _) => _svc.SetVolume(_volumeSlider.Value);
         _volumeSlider.MouseUp      += (_, _) => _svc.SaveConfig();
-
-        _micRow   = new DeviceRow("Your mic", "No microphone found");
-        _cableRow = new DeviceRow("Send to",  "No virtual cable found");
-        _micRow  .Picked += id => { _svc.Config.MicId    = id; Apply(); };
-        _cableRow.Picked += id => { _svc.Config.OutputId = id; Apply(); };
 
         _grid = new FlowLayoutPanel { BackColor = Color.Transparent, AutoScroll = true, WrapContents = true };
         AppTheme.ApplyDarkScrollBar(_grid);
 
         Controls.AddRange(new Control[]
         {
-            _statusLabel, _feedButton, _stopButton, _hearButton, _cableButton,
-            _volumeSlider, _micRow, _cableRow, _grid,
+            _statusLabel, _feedButton, _stopButton, _hearButton, _setupButton,
+            _volumeSlider, _grid,
         });
 
         _progressTimer.Tick += (_, _) => UpdateProgress();
         _svc.StatusChanged  += OnStatusChanged;
         Resize              += (_, _) => LayoutAll();
-        VisibleChanged      += (_, _) => { if (Visible) RefreshDevices(); };
+        VisibleChanged      += (_, _) => { if (Visible) ShowStatus(); };
 
         RebuildGrid();
         ShowStatus();
@@ -108,11 +100,9 @@ public sealed class SoundboardPanel : UserControl
         _feedButton  .SetBounds(x, 70, 180, 44);
         _stopButton  .SetBounds(x + 180 + gap, 70, 110, 44);
         _hearButton  .SetBounds(x + 290 + gap * 2, 70, 150, 44);
-        _cableButton .SetBounds(x + 440 + gap * 3, 70, 150, 44);
+        _setupButton .SetBounds(x + 440 + gap * 3, 70, 150, 44);
         _volumeSlider.SetBounds(x + 74, 122, Math.Max(1, w - 74), 30);
-        _micRow      .SetBounds(x, 156, w, 34);
-        _cableRow    .SetBounds(x, 194, w, 34);
-        _grid        .SetBounds(x - 4, 238, w + 8, Math.Max(1, ClientSize.Height - 244));
+        _grid        .SetBounds(x - 4, 162, w + 8, Math.Max(1, ClientSize.Height - 168));
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -126,7 +116,7 @@ public sealed class SoundboardPanel : UserControl
         g.DrawString("Volume", AppTheme.FontLabel, sub, 12, 128);
     }
 
-    // ── Status and devices ────────────────────────────────────────────────────
+    // ── Status ────────────────────────────────────────────────────
 
     private void Apply()
     {
@@ -144,7 +134,6 @@ public sealed class SoundboardPanel : UserControl
             {
                 _notice = null;
                 ShowStatus();
-                if (Visible) RefreshDevices();
             });
         }
         catch (InvalidOperationException) { /* closing */ }
@@ -159,8 +148,8 @@ public sealed class SoundboardPanel : UserControl
         (string text, Color color) = state switch
         {
             FeedState.Live when status.Problem != null => (status.Problem, AppTheme.Warning),
-            FeedState.Live    => ($"Live. In Discord, set Input Device to {status.CableMic}.", AppTheme.Success),
-            FeedState.NoCable => ("Install VB-CABLE (free) and restart the PC to send sounds to Discord.", AppTheme.Warning),
+            FeedState.Live    => (_svc.Config.SwitchDiscord ? "Live." : $"Live. Discord's Input Device should be {status.CableMic}.", AppTheme.Success),
+            FeedState.NoCable => ("Not set up yet. Tap SETUP to connect it to Discord.", AppTheme.Warning),
             FeedState.Error   => (status.Problem ?? "The mic feed could not start.", AppTheme.Danger),
             _ when _svc.Config.FeedOn => ("Starting…", AppTheme.TextSecondary),
             _                 => ("Mic feed is off. Sounds only play on your speakers.", AppTheme.TextSecondary),
@@ -173,27 +162,14 @@ public sealed class SoundboardPanel : UserControl
 
         SetToggle(_feedButton, _svc.Config.FeedOn, "MIC FEED ON", "MIC FEED OFF");
         SetToggle(_hearButton, _svc.Config.HearIt, "HEAR IT: ON", "HEAR IT: OFF");
-        _cableButton.Visible = state == FeedState.NoCable;
     }
 
-    private static void SetToggle(Button button, bool on, string onText, string offText)
+    internal static void SetToggle(Button button, bool on, string onText, string offText)
     {
         button.Text      = on ? onText : offText;
         button.BackColor = on ? AppTheme.Accent : AppTheme.BgCard;
         button.ForeColor = on ? Color.White     : AppTheme.TextMuted;
         button.FlatAppearance.MouseOverBackColor = on ? AppTheme.AccentHover : AppTheme.BgPanel;
-    }
-
-    private async void RefreshDevices()
-    {
-        try
-        {
-            var (mics, cables) = await Task.Run(SoundboardService.GetDevices);
-            if (IsDisposed) return;
-            _micRow  .SetDevices(mics,   _svc.Config.MicId);
-            _cableRow.SetDevices(cables, _svc.Config.OutputId);
-        }
-        catch (Exception ex) { CrashLogger.Error("Soundboard device list failed", ex); }
     }
 
     // ── Tiles ─────────────────────────────────────────────────────────────────
@@ -309,12 +285,6 @@ public sealed class SoundboardPanel : UserControl
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static void OpenUrl(string url)
-    {
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-        catch { }
-    }
-
     internal static Button MakeButton(string text, Color bg) => new()
     {
         Text      = text,
@@ -336,73 +306,6 @@ public sealed class SoundboardPanel : UserControl
         }
         base.Dispose(disposing);
     }
-}
-
-// ── Device picker row ─────────────────────────────────────────────────────────
-
-/// <summary>"Label ◀ device name ▶", matching the pickers in the Audio Devices panel.</summary>
-internal sealed class DeviceRow : Panel
-{
-    private readonly Label  _caption, _name;
-    private readonly Button _prev, _next;
-    private readonly string _emptyText;
-    private List<OutputDevice> _devices = new();
-    private int _index;
-
-    public event Action<string>? Picked;
-
-    public DeviceRow(string caption, string emptyText)
-    {
-        _emptyText = emptyText;
-        BackColor  = Color.Transparent;
-
-        _caption = MakeLabel(caption, AppTheme.TextSecondary, ContentAlignment.MiddleLeft);
-        _name    = MakeLabel("…",     AppTheme.TextPrimary,   ContentAlignment.MiddleCenter);
-        _prev    = SoundboardPanel.MakeButton("◀", AppTheme.BgCard);
-        _next    = SoundboardPanel.MakeButton("▶", AppTheme.BgCard);
-        _prev.Click += (_, _) => Step(-1);
-        _next.Click += (_, _) => Step(+1);
-
-        Controls.AddRange(new Control[] { _caption, _prev, _name, _next });
-        Resize += (_, _) =>
-        {
-            _caption.SetBounds(0, 0, 70, Height);
-            _prev   .SetBounds(74, 0, 40, Height);
-            _name   .SetBounds(118, 0, Math.Max(1, Width - 162), Height);
-            _next   .SetBounds(Width - 40, 0, 40, Height);
-        };
-    }
-
-    public void SetDevices(List<OutputDevice> devices, string selectedId)
-    {
-        _devices = devices;
-        _index   = devices.FindIndex(d => d.Id == selectedId);
-        if (_index < 0) _index = Math.Max(0, devices.FindIndex(d => d.IsDefault));
-        ShowDevice();
-    }
-
-    private void Step(int delta)
-    {
-        _index = (_index + delta + _devices.Count) % _devices.Count;
-        ShowDevice();
-        Picked?.Invoke(_devices[_index].Id);
-    }
-
-    private void ShowDevice()
-    {
-        _name.Text    = _devices.Count == 0 ? _emptyText : _devices[_index].Name;
-        _prev.Enabled = _next.Enabled = _devices.Count > 1;
-    }
-
-    private static Label MakeLabel(string text, Color fg, ContentAlignment align) => new()
-    {
-        Text         = text,
-        Font         = AppTheme.FontLabel,
-        ForeColor    = fg,
-        BackColor    = Color.Transparent,
-        AutoEllipsis = true,
-        TextAlign    = align,
-    };
 }
 
 // ── Sound tile ────────────────────────────────────────────────────────────────

@@ -104,6 +104,7 @@ public sealed class DiscordPanel : UserControl
 
     // Audio Fun soundboard panel (null when no soundboard service was supplied)
     private readonly SoundboardPanel? _funPanel;
+    public event Action? SoundboardSetupRequested;
 
     // Layout constants
     private const int TabBarH     = 54;
@@ -294,7 +295,10 @@ public sealed class DiscordPanel : UserControl
 
         // Audio Fun soundboard panel
         if (soundboardSvc != null)
+        {
             _funPanel = new SoundboardPanel(soundboardSvc) { Visible = false };
+            _funPanel.SetupRequested += () => SoundboardSetupRequested?.Invoke();
+        }
         else
             HideTab(_tabFun, true);
 

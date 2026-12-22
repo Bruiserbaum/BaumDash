@@ -16,6 +16,7 @@ public sealed class MainForm : Form
     private readonly AudioSessionService      _audioSessionSvc = new();
     private readonly AudioNotificationService _audioNotifySvc;
     private readonly DiscordService           _discordSvc;
+    private readonly DiscordMicSwitcher       _discordMicSwitcher;
     private readonly HomeAssistantService?    _haSvc;
     private readonly AnythingLLMService?      _aiSvc;
     private readonly ChatGptService?          _chatGptSvc;
@@ -80,6 +81,7 @@ public sealed class MainForm : Form
         // Discord: client ID loaded from secure storage
         var clientId = LoadDiscordClientId();
         _discordSvc = new DiscordService(clientId);
+        _discordMicSwitcher = new DiscordMicSwitcher(_discordSvc, _soundboardSvc);
 
         // Home Assistant: ha-config.json next to the exe (optional)
         var haConfig = HomeAssistantService.LoadConfig();
@@ -406,6 +408,8 @@ public sealed class MainForm : Form
         _mediaPanel   = new MediaPanel()                                 { Dock = DockStyle.Fill };
         _discordPanel = new DiscordPanel(_discordSvc, _aiSvc, _chatGptSvc, _calSvc, _haSvc, _statusUrl, _soundboardSvc) { Dock = DockStyle.Fill };
 
+        _discordPanel.SoundboardSetupRequested += () => OpenSettings(SettingsDialog.AudioFunTab);
+
         // Media control event wiring
         _mediaPanel.PlayPauseRequested += async () => { if (_mediaSvc != null) await _mediaSvc.TogglePlayPauseAsync(); };
         _mediaPanel.NextRequested      += async () => { if (_mediaSvc != null) await _mediaSvc.NextAsync(); };
@@ -494,9 +498,11 @@ public sealed class MainForm : Form
 
     // ── Audio changed callback ────────────────────────────────────────────────
 
-    private void OnSettingsClick(object? sender, EventArgs e)
+    private void OnSettingsClick(object? sender, EventArgs e) => OpenSettings();
+
+    private void OpenSettings(int tab = 0)
     {
-        using var dlg = new SettingsDialog();
+        using var dlg = new SettingsDialog(_soundboardSvc, _discordMicSwitcher, tab);
         dlg.ShowDialog(this);
         ApplySettingsRefresh();
     }
@@ -942,7 +948,7 @@ public sealed class MainForm : Form
             "\r\n" +
             "HOME ASSISTANT SETUP\r\n" +
             "─────────────────────────────────────────────────\r\n" +
-            "1. Open Settings → HOME ASSISTANT tab.\r\n" +
+            "1. Open Settings → HOME ASST tab.\r\n" +
             "2. SERVER URL — your Nabu Casa or local address:\r\n" +
             "   e.g. https://xxxxx.ui.nabu.casa\r\n" +
             "3. LONG-LIVED ACCESS TOKEN:\r\n" +
@@ -990,16 +996,12 @@ public sealed class MainForm : Form
             "\r\n" +
             "AUDIO FUN — SOUNDS IN YOUR MIC\r\n" +
             "─────────────────────────────────────────────────\r\n" +
-            "1. Install VB-CABLE (free) from vb-audio.com/Cable, then\r\n" +
-            "   restart the PC. It adds a virtual microphone to Windows.\r\n" +
-            "2. If Windows switched your default speaker or mic to CABLE,\r\n" +
-            "   switch both back in the AUDIO DEVICES panel.\r\n" +
-            "3. Open the AUDIO FUN tab and tap MIC FEED to turn it on.\r\n" +
-            "4. In Discord → Voice & Video, set Input Device to CABLE\r\n" +
-            "   Output and set Noise Suppression to None. Otherwise\r\n" +
-            "   Discord filters out applause as background noise.\r\n" +
-            "• Discord hears you through BaumDash from then on. If\r\n" +
-            "  BaumDash is closed, switch Discord back to your real mic.\r\n" +
+            "Open Settings → AUDIO FUN and follow the steps. They cover\r\n" +
+            "your mic, the free VB-CABLE driver and Discord, and show\r\n" +
+            "which ones are done.\r\n" +
+            "• Your mic is the one picked in the AUDIO DEVICES panel.\r\n" +
+            "• If you set Discord up by hand, switch it back to your\r\n" +
+            "  real mic when BaumDash isn't running.\r\n" +
             "• Tap + to add MP3 or WAV files. Right-click (or press and\r\n" +
             "  hold) a sound to remove it.\r\n" +
             "\r\n" +
@@ -1078,6 +1080,7 @@ public sealed class MainForm : Form
             _mediaWatchdog?.Stop();
             _mediaWatchdog?.Dispose();
             _audioNotifySvc.Dispose();
+            _discordMicSwitcher.Dispose();
             _discordSvc    .Dispose();
             _haSvc         ?.Dispose();
             _aiSvc         ?.Dispose();

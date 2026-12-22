@@ -33,6 +33,7 @@ public sealed class SoundboardService : IDisposable
         public required string    MicId, OutputId;
         public WasapiCapture?     Capture;
         public WasapiOut?         Output;
+        public FeedMixer?         Mixer;
         public volatile bool      Failed;
 
         public void Dispose()
@@ -144,6 +145,9 @@ public sealed class SoundboardService : IDisposable
     public float? Progress(string soundId) =>
         _feedClips.Progress(soundId) ?? _speakerClips.Progress(soundId);
 
+    /// <summary>Loudest level sent to the cable since the last call, 0–1. Null when the feed isn't running.</summary>
+    public float? TakeFeedPeak() => _feed is { Failed: false } feed ? feed.Mixer?.TakePeak() : null;
+
     public void Forget(string soundId)
     {
         lock (_cache) _cache.Remove(soundId);
@@ -180,17 +184,17 @@ public sealed class SoundboardService : IDisposable
 
     // Only virtual outputs are offered as the feed's target: sending the mic to real
     // speakers would make a feedback loop.
-    private static bool IsCable(string name) =>
+    public static bool IsCable(string name) =>
         Has(name, "VB-Audio") || Has(name, "VoiceMeeter") || Has(name, "Virtual");
 
     // Looser rules would hide useful virtual mics such as NVIDIA Broadcast.
-    private static bool IsCableMic(string name) =>
+    public static bool IsCableMic(string name) =>
         Has(name, "VB-Audio") || Has(name, "VoiceMeeter");
 
     private static bool Has(string name, string part) => name.Contains(part, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>"CABLE Input (VB-Audio Virtual Cable)" → "CABLE Output", the name Discord shows.</summary>
-    private static string FarEnd(string cableName)
+    public static string FarEnd(string cableName)
     {
         int paren = cableName.IndexOf(" (", StringComparison.Ordinal);
         return (paren > 0 ? cableName[..paren] : cableName).Replace("Input", "Output");
@@ -249,13 +253,14 @@ public sealed class SoundboardService : IDisposable
         }
 
         var (mics, cables) = GetDevices();
-        var cable = cables.Find(d => d.Id == Config.OutputId) ?? cables.FirstOrDefault();
+        var cable = cables.FirstOrDefault();
         if (cable == null)
         {
             CloseFeed();
             return new FeedStatus(FeedState.NoCable);
         }
-        var mic = mics.Find(d => d.Id == Config.MicId) ?? mics.Find(d => d.IsDefault) ?? mics.FirstOrDefault();
+        // The mic chosen in the Audio Devices panel, which is the Windows default
+        var mic = mics.Find(d => d.IsDefault) ?? mics.FirstOrDefault();
 
         if (_feed is not { Failed: false } running || running.OutputId != cable.Id || running.MicId != (mic?.Id ?? ""))
         {
@@ -266,7 +271,8 @@ public sealed class SoundboardService : IDisposable
 
         return new FeedStatus(FeedState.Live, FarEnd(cable.Name),
             mic == null      ? "No microphone found, so only sounds are being sent." :
-            cable.IsDefault  ? "Windows is playing all PC audio into the cable. Switch Speaker Output back to your speakers." :
+            !mic.IsDefault   ? "Windows is using the cable as your microphone. Pick your real one in Setup." :
+            cable.IsDefault  ? "Windows is playing all PC audio into the cable. Pick your real speakers in Setup." :
             null);
     }
 
@@ -289,7 +295,8 @@ public sealed class SoundboardService : IDisposable
             _feedClips.StopAll();
             feed.Output = new WasapiOut(OpenDevice(outputId), AudioClientShareMode.Shared, true, DeviceLatencyMs);
             feed.Output.PlaybackStopped += (_, _) => feed.Failed = true;
-            feed.Output.Init(new FeedMixer(mic, _feedClips).ToWaveProvider());
+            feed.Mixer = new FeedMixer(mic, _feedClips);
+            feed.Output.Init(feed.Mixer.ToWaveProvider());
 
             feed.Capture?.StartRecording();
             feed.Output.Play();

@@ -145,6 +145,7 @@ internal sealed class FeedMixer : ISampleProvider
     private readonly MicBuffer _mic;
     private readonly ClipMixer _clips;
     private float[] _micSamples = Array.Empty<float>();
+    private float   _peak;
 
     public FeedMixer(MicBuffer mic, ClipMixer clips) { _mic = mic; _clips = clips; }
 
@@ -155,10 +156,19 @@ internal sealed class FeedMixer : ISampleProvider
         if (_micSamples.Length < count) _micSamples = new float[count];
         _mic  .Read(_micSamples, 0, count);
         _clips.Read(buffer, offset, count);
+        float peak = 0;
         for (int i = 0; i < count; i++)
-            buffer[offset + i] = Limit(buffer[offset + i] + _micSamples[i]);
+        {
+            float x = Limit(buffer[offset + i] + _micSamples[i]);
+            buffer[offset + i] = x;
+            peak = Math.Max(peak, Math.Abs(x));
+        }
+        if (peak > Volatile.Read(ref _peak)) Volatile.Write(ref _peak, peak);
         return count;
     }
+
+    /// <summary>The loudest level, 0–1, since the last call.</summary>
+    public float TakePeak() => Interlocked.Exchange(ref _peak, 0);
 
     private static float Limit(float x)
     {

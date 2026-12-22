@@ -70,7 +70,8 @@ public sealed class SettingsDialog : Form
     private const int VsbW      = 28;   // touch-friendly vertical scrollbar width
     private const int FieldW    = 676;  // width of a full-row text field (DlgW - 16*2 - 12)
     private const int FieldX    = 16;   // left margin for controls
-    private const int TabCount  = 7;
+    private const int TabCount  = 8;
+    public  const int AudioFunTab = 7;
     private const int CalEntryContentW = DlgW - 12 - VsbW; // usable width inside calendar scroll panel
 
     // ── Touch-friendly scroll panel ───────────────────────────────────────────
@@ -204,7 +205,7 @@ public sealed class SettingsDialog : Form
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
-    public SettingsDialog()
+    public SettingsDialog(SoundboardService soundboard, DiscordMicSwitcher discordMic, int startTab = 0)
     {
         Text            = "BaumDash – Settings";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -218,8 +219,8 @@ public sealed class SettingsDialog : Form
         Load           += (_, _) => AppTheme.ApplyDarkTitleBar(Handle);
 
         // ── Tab buttons ───────────────────────────────────────────────────────
-        string[] labels = { "GENERAL", "WEATHER", "DISCORD", "ANYTHING LLM", "CHATGPT", "HOME ASSISTANT", "CALENDAR" };
-        int[]    widths = { 78, 80, 80, 112, 80, 132, 82 };
+        string[] labels = { "GENERAL", "WEATHER", "DISCORD", "ANYTHING LLM", "CHATGPT", "HOME ASST", "CALENDAR", "AUDIO FUN" };
+        int[]    widths = { 74, 78, 78, 108, 78, 92, 82, 88 };
         _tabBtns   = new Button[TabCount];
         _tabPanels = new Panel[TabCount];
 
@@ -239,7 +240,7 @@ public sealed class SettingsDialog : Form
             };
             _tabBtns[i].SetBounds(tx, 6, widths[i], 26);
             _tabBtns[i].Click += (_, _) => ShowTab(idx);
-            tx += widths[i] + 4;
+            tx += widths[i] + 3;
 
             _tabPanels[i] = new Panel
             {
@@ -259,6 +260,7 @@ public sealed class SettingsDialog : Form
         (_haUrl, _haToken, _haLights, _haSensors, _haSwitches) = BuildHaPanel(_tabPanels[5]);
         // _haThresholds stored inside BuildHaPanel via instance field
         BuildCalendarPanel(_tabPanels[6]);
+        _tabPanels[AudioFunTab].Controls.Add(new SoundboardSetupPanel(soundboard, discordMic) { Dock = DockStyle.Fill });
 
         // ── Separator lines ───────────────────────────────────────────────────
         var sep1 = new Panel { BackColor = AppTheme.Border };
@@ -312,6 +314,7 @@ public sealed class SettingsDialog : Form
 
         // ── Load current values ───────────────────────────────────────────────
         LoadAllSettings();
+        ShowTab(startTab);
     }
 
     // ── Tab switching ─────────────────────────────────────────────────────────
