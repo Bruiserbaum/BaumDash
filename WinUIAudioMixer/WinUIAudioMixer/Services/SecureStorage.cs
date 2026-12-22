@@ -86,6 +86,14 @@ internal static class SecureStorage
                 payload.ChatGptApiKey = v.GetString() ?? "";
         });
 
+        // Bomb Agent — ApiKey only; Url+Model stay in bomb-agent-config.json
+        TryReadJson(Path.Combine(dir, "bomb-agent-config.json"), doc =>
+        {
+            if (doc.RootElement.TryGetProperty("ApiKey", out var v) ||
+                doc.RootElement.TryGetProperty("apiKey", out v))
+                payload.BombAgentApiKey = v.GetString() ?? "";
+        });
+
         // AnythingLLM — ApiKey only; Url+Workspace stay in anythingllm-config.json
         TryReadJson(Path.Combine(dir, "anythingllm-config.json"), doc =>
         {
@@ -157,6 +165,7 @@ internal static class SecureStorage
         // Strip secret keys from JSON configs so they no longer contain plaintext
         StripSecretsFromJson(Path.Combine(dir, "chatgpt-config.json"),     "ApiKey");
         StripSecretsFromJson(Path.Combine(dir, "anythingllm-config.json"), "ApiKey");
+        StripSecretsFromJson(Path.Combine(dir, "bomb-agent-config.json"),  "ApiKey");
         StripSecretsFromJson(Path.Combine(dir, "ha-config.json"),          "Token");
     }
 

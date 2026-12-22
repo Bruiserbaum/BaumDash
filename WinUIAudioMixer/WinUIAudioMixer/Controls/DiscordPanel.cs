@@ -6,13 +6,13 @@ using WinUIAudioMixer.Services;
 namespace WinUIAudioMixer.Controls;
 
 /// <summary>
-/// Right panel – togglable between Discord voice/chat view and AnythingLLM AI chat.
+/// Right panel – togglable between Discord voice/chat view and the Baum bomb-agent AI chat.
 /// Tab bar sits at the top; toggle buttons switch the active view.
 /// </summary>
 public sealed class DiscordPanel : UserControl
 {
     private readonly DiscordService       _discord;
-    private readonly AnythingLLMService?  _aiSvc;
+    private readonly BombAgentService?    _aiSvc;
     private readonly string?              _guildFilter;
 
     // State
@@ -106,7 +106,7 @@ public sealed class DiscordPanel : UserControl
     private const int ChatHeaderY = VoiceListY + VoiceListH + 12; // 334
     private const int ChatY       = ChatHeaderY + 30;             // 364
 
-    public DiscordPanel(DiscordService discord, AnythingLLMService? aiSvc = null, ChatGptService? chatGptSvc = null, GoogleCalendarService? calSvc = null, HomeAssistantService? haSvc = null, string? statusUrl = null)
+    public DiscordPanel(DiscordService discord, BombAgentService? aiSvc = null, ChatGptService? chatGptSvc = null, GoogleCalendarService? calSvc = null, HomeAssistantService? haSvc = null, string? statusUrl = null)
     {
         _discord     = discord;
         _aiSvc       = aiSvc;
@@ -122,7 +122,7 @@ public sealed class DiscordPanel : UserControl
         _tabDiscord = MakeTabButton("Discord", active: true);
         _tabDiscord.Click += (_, _) => SwitchTab(ActiveTab.Discord);
 
-        _tabAi = MakeTabButton("AI Chat", active: false);
+        _tabAi = MakeTabButton("Bomb Agent", active: false);
         _tabAi.Click += (_, _) => SwitchTab(ActiveTab.Ai);
 
         _tabChatGpt = MakeTabButton("ChatGPT", active: false);
@@ -215,7 +215,7 @@ public sealed class DiscordPanel : UserControl
             ForeColor       = AppTheme.TextPrimary,
             Font            = AppTheme.FontLabel,
             BorderStyle     = BorderStyle.None,
-            PlaceholderText = "Ask AnythingLLM…",
+            PlaceholderText = "Ask the bomb agent…",
         };
         _aiInput.KeyDown += (_, e) =>
         {
@@ -443,15 +443,17 @@ public sealed class DiscordPanel : UserControl
             _aiWelcomed = true;
             if (_aiSvc == null || !_aiSvc.IsConfigured)
                 AppendAiMessage("System",
-                    "AnythingLLM is not configured.\n" +
-                    "Edit anythingllm-config.json next to the exe:\n" +
-                    "  • url       — e.g. http://localhost:3001\n" +
-                    "  • apiKey    — your AnythingLLM API key\n" +
-                    "  • workspace — your workspace slug\n" +
+                    "The bomb agent is not configured.\n" +
+                    "Edit bomb-agent-config.json next to the exe:\n" +
+                    "  • url   — OpenAI-compatible endpoint, e.g. http://192.168.x.x:1234/v1\n" +
+                    "  • model — your model/agent name\n" +
+                    "An optional API key can be set in Settings → AI Chat.\n" +
                     "Then restart BaumDash.",
                     AppTheme.Warning);
             else
-                _ = ShowReadyWithWorkspacesAsync();
+                AppendAiMessage("System",
+                    $"Ready — bomb agent at {_aiSvc.Url} using model \"{_aiSvc.Model}\".",
+                    AppTheme.Success);
         }
 
         if (gpt && !_chatGptWelcomed)
@@ -595,28 +597,6 @@ public sealed class DiscordPanel : UserControl
         }
     }
 
-    private async Task ShowReadyWithWorkspacesAsync()
-    {
-        if (_aiSvc == null) return;
-
-        var workspaces = await _aiSvc.GetWorkspacesAsync();
-        if (workspaces != null && workspaces.Count > 0)
-        {
-            var lines = string.Join("\n", workspaces.Select(w => $"  • {w.Slug}  ({w.Name})"));
-            var current = _aiSvc.Workspace;
-            bool valid = workspaces.Any(w => w.Slug == current);
-            var color  = valid ? AppTheme.Success : AppTheme.Warning;
-            var status = valid
-                ? $"Ready — using workspace \"{current}\"."
-                : $"Workspace \"{current}\" not found!\n\nAvailable slugs — update anythingllm-config.json:\n{lines}";
-            AppendAiMessage("System", status, color);
-        }
-        else
-        {
-            AppendAiMessage("System", "Ready — ask me anything!", AppTheme.Success);
-        }
-    }
-
     // ── Speech-to-text ────────────────────────────────────────────────────────
 
     private async Task OnMicClickAsync(TextBox inputBox, Button micBtn)
@@ -675,7 +655,7 @@ public sealed class DiscordPanel : UserControl
 
         if (_aiSvc == null || !_aiSvc.IsConfigured)
         {
-            AppendAiMessage("System", "AnythingLLM not configured — see anythingllm-config.json.", AppTheme.Warning);
+            AppendAiMessage("System", "Bomb agent not configured — see bomb-agent-config.json or Settings → AI Chat.", AppTheme.Warning);
             return;
         }
 
@@ -687,7 +667,7 @@ public sealed class DiscordPanel : UserControl
         try
         {
             var answer = await _aiSvc.ChatAsync(q);
-            AppendAiMessage("AI", answer, AppTheme.TextPrimary);
+            AppendAiMessage("Bomb Agent", answer, AppTheme.TextPrimary);
         }
         catch (Exception ex)
         {
@@ -1565,14 +1545,15 @@ public sealed class DiscordPanel : UserControl
 
     /// <summary>
     /// Shows/hides Discord panel tabs based on the supplied list of names to hide.
-    /// Tab names: "Discord", "AI Chat", "ChatGPT", "PC Perf", "Calendar", "Home Asst", "Apps", "Status"
+    /// Tab names: "Discord", "Bomb Agent", "ChatGPT", "PC Perf", "Calendar", "Home Asst", "Apps", "Status"
     /// </summary>
     public void ApplyTabVisibility(IReadOnlyList<string> hiddenTabs)
     {
         var map = new (string name, Button btn, ActiveTab tab)[]
         {
             ("Discord",   _tabDiscord,  ActiveTab.Discord),
-            ("AI Chat",   _tabAi,       ActiveTab.Ai),
+            ("Bomb Agent",_tabAi,       ActiveTab.Ai),
+            ("AI Chat",   _tabAi,       ActiveTab.Ai),   // legacy name — kept so old configs still hide the tab
             ("ChatGPT",   _tabChatGpt,  ActiveTab.ChatGpt),
             ("PC Perf",   _tabPc,       ActiveTab.Pc),
             ("Calendar",  _tabCalendar, ActiveTab.Calendar),
