@@ -17,7 +17,7 @@ public sealed class MainForm : Form
     private readonly AudioNotificationService _audioNotifySvc;
     private readonly DiscordService           _discordSvc;
     private readonly HomeAssistantService?    _haSvc;
-    private readonly AnythingLLMService?      _aiSvc;
+    private readonly BaumAIService            _aiSvc = new();
     private readonly ChatGptService?          _chatGptSvc;
     private readonly GoogleCalendarService?   _calSvc;
     private readonly WeatherService?          _weatherSvc;
@@ -83,10 +83,6 @@ public sealed class MainForm : Form
         // Home Assistant: ha-config.json next to the exe (optional)
         var haConfig = HomeAssistantService.LoadConfig();
         _haSvc = haConfig != null ? new HomeAssistantService(haConfig) : null;
-
-        // AnythingLLM: anythingllm-config.json next to the exe (optional)
-        var aiConfig = AnythingLLMService.LoadConfig();
-        _aiSvc = aiConfig != null ? new AnythingLLMService(aiConfig) : null;
 
         // ChatGPT: chatgpt-config.json next to the exe (optional)
         var gptConfig = ChatGptService.LoadConfig();
@@ -958,17 +954,14 @@ public sealed class MainForm : Form
             "   Light and switch buttons appear in the left panel.\r\n" +
             "   Sensor readings refresh every 30 seconds.\r\n" +
             "\r\n" +
-            "ANYTHINGLLM SETUP\r\n" +
+            "BAUM AI SETUP\r\n" +
             "─────────────────────────────────────────────────\r\n" +
-            "1. Install AnythingLLM from anythingllm.com.\r\n" +
-            "2. Open Settings → ANYTHING LLM tab.\r\n" +
-            "3. SERVER URL:\r\n" +
-            "   • Local:   http://localhost:3001\r\n" +
-            "   • Remote:  http://<host>:<port>\r\n" +
-            "4. API KEY: AnythingLLM → ⚙ Settings → Security → API Keys\r\n" +
-            "5. WORKSPACE SLUG: from the URL of your workspace\r\n" +
-            "   e.g. localhost:3001/workspace/general → \"general\"\r\n" +
-            "6. Click Save, restart, then use the AI CHAT tab.\r\n" +
+            "1. Open Settings → BAUM AI tab.\r\n" +
+            "2. SERVER URL: e.g. http://<host>:8100\r\n" +
+            "3. In the BaumAI web page, choose Pair Device and copy the code.\r\n" +
+            "4. Paste it under PAIRING CODE and click Pair.\r\n" +
+            "5. Click Save, then use the AI CHAT tab.\r\n" +
+            "   Press MIC and talk. It sends when you pause.\r\n" +
             "\r\n" +
             "CHATGPT SETUP\r\n" +
             "─────────────────────────────────────────────────\r\n" +
@@ -1066,7 +1059,7 @@ public sealed class MainForm : Form
             _audioNotifySvc.Dispose();
             _discordSvc    .Dispose();
             _haSvc         ?.Dispose();
-            _aiSvc         ?.Dispose();
+            _aiSvc          .Dispose();
             _chatGptSvc    ?.Dispose();
             _weatherSvc    ?.Dispose();
             _mediaSvc      ?.Dispose();

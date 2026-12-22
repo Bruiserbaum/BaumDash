@@ -86,14 +86,6 @@ internal static class SecureStorage
                 payload.ChatGptApiKey = v.GetString() ?? "";
         });
 
-        // AnythingLLM — ApiKey only; Url+Workspace stay in anythingllm-config.json
-        TryReadJson(Path.Combine(dir, "anythingllm-config.json"), doc =>
-        {
-            if (doc.RootElement.TryGetProperty("ApiKey", out var v) ||
-                doc.RootElement.TryGetProperty("apiKey", out v))
-                payload.AnythingLLMApiKey = v.GetString() ?? "";
-        });
-
         // Home Assistant — Token only; Url+entities stay in ha-config.json
         TryReadJson(Path.Combine(dir, "ha-config.json"), doc =>
         {

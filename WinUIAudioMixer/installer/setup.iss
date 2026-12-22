@@ -102,7 +102,7 @@ Source: "{#PublishDir}\runtimes\*";                   DestDir: "{app}\runtimes";
 
 ; Config files — never overwrite if user already configured them
 Source: "{#PublishDir}\ha-config.json";           DestDir: "{app}"; Flags: onlyifdoesntexist
-Source: "{#PublishDir}\anythingllm-config.json";  DestDir: "{app}"; Flags: onlyifdoesntexist
+Source: "{#PublishDir}\baumai-config.json";       DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "{#PublishDir}\chatgpt-config.json";      DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "{#PublishDir}\general-config.json";      DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "{#PublishDir}\weather-config.json";      DestDir: "{app}"; Flags: onlyifdoesntexist

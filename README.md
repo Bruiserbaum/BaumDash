@@ -52,7 +52,7 @@ The right panel contains 8 tabs. Each tab can be shown or hidden from Settings.
 | Tab | What it does |
 |-----|-------------|
 | **Discord** | Live voice channel member list, mic mute toggle, Go Live button, incoming message feed |
-| **AI Chat** | Chat against a local [AnythingLLM](https://anythingllm.com/) workspace with voice input support |
+| **AI Chat** | Talk or type to your [BaumAI](https://github.com/Bruiserbaum/BaumAI) server. Press MIC, speak, and it sends when you pause |
 | **ChatGPT** | Chat against OpenAI ChatGPT with voice input support |
 | **PC Perf** | Real-time CPU usage + temperature, GPU, RAM, disk, network, and per-drive metrics |
 | **Calendar** | Month calendar grid + upcoming events from any Google Calendar or iCal URL |
@@ -91,7 +91,7 @@ The right panel contains 8 tabs. Each tab can be shown or hidden from Settings.
 - **Import** on a new machine to restore everything instantly
 
 ### Security
-- Discord, ChatGPT, AnythingLLM, and Home Assistant credentials are stored encrypted in `baum-secure.dat` using **Windows DPAPI** — only the current user on this machine can decrypt them
+- Discord, ChatGPT, BaumAI, and Home Assistant credentials are stored encrypted in `baum-secure.dat` using **Windows DPAPI** — only the current user on this machine can decrypt them
 - Non-sensitive settings (URLs, entity IDs, layout preferences) remain in plain JSON for easy manual editing
 
 ---
@@ -141,8 +141,8 @@ Enter your Discord **Client ID** and **Client Secret** from [discord.com/develop
 
 **Server to Show** picks which of your servers the Discord tab displays: its name in the header and its messages in the feed. *Automatic* follows your current voice channel and shows messages from every server. The voice member list always shows the channel you are in.
 
-#### AnythingLLM
-Enter your local AnythingLLM **server URL**, **API key**, and **workspace slug**.
+#### BaumAI
+Enter your BaumAI **server URL** (e.g. `http://<host>:8100`), then pair this PC: in the BaumAI web page choose **Pair Device**, copy the code, paste it under **Pairing code** and click **Pair**. The chat model is whichever one is selected in BaumAI's own settings.
 
 #### ChatGPT
 Enter your OpenAI **API key** and preferred **model** (e.g. `gpt-4o`).
@@ -163,7 +163,7 @@ Add one or more calendars with a **name** and **iCal URL**. Google Calendar iCal
 | `weather-config.json` | Latitude, longitude, unit |
 | `ha-config.json` | Home Assistant URL, token, lights, switches, sensors |
 | `chatgpt-config.json` | OpenAI model |
-| `anythingllm-config.json` | Server URL and workspace slug |
+| `baumai-config.json` | BaumAI server URL (the device token is in `baum-secure.dat`) |
 | `gcalendar-config.json` | Calendar names and iCal URLs |
 | `app-shortcuts.json` | App launcher tile list |
 | `baum-secure.dat` | Encrypted credentials (DPAPI — do not share) |
@@ -213,12 +213,10 @@ Add one or more calendars with a **name** and **iCal URL**. Google Calendar iCal
 }
 ```
 
-### AnythingLLM (`anythingllm-config.json`)
+### BaumAI (`baumai-config.json`)
 ```json
 {
-  "url": "http://localhost:3001",
-  "apiKey": "YOUR_API_KEY",
-  "workspace": "your-workspace-slug"
+  "url": "http://<host>:8100"
 }
 ```
 
