@@ -13,7 +13,7 @@ public sealed class SettingsDialog : Form
     private readonly TextBox _discordClientId;
     private readonly TextBox _discordClientSecret;
 
-    private readonly TextBox _aiUrl, _aiKey, _aiWorkspace;
+    private readonly TextBox _aiUrl, _aiToken;
 
     private readonly TextBox _gptKey, _gptModel;
 
@@ -218,7 +218,7 @@ public sealed class SettingsDialog : Form
         Load           += (_, _) => AppTheme.ApplyDarkTitleBar(Handle);
 
         // ── Tab buttons ───────────────────────────────────────────────────────
-        string[] labels = { "GENERAL", "WEATHER", "DISCORD", "ANYTHING LLM", "CHATGPT", "HOME ASSISTANT", "CALENDAR" };
+        string[] labels = { "GENERAL", "WEATHER", "DISCORD", "BAUM AI", "CHATGPT", "HOME ASSISTANT", "CALENDAR" };
         int[]    widths = { 78, 80, 80, 112, 80, 132, 82 };
         _tabBtns   = new Button[TabCount];
         _tabPanels = new Panel[TabCount];
@@ -254,7 +254,7 @@ public sealed class SettingsDialog : Form
         (_weatherLat, _weatherLon, _weatherUnit) = BuildWeatherPanel(_tabPanels[1]);
         (_discordClientId, _discordClientSecret) = BuildDiscordPanel(_tabPanels[2]);
         AddDiscordAuthSection(_tabPanels[2]);
-        (_aiUrl, _aiKey, _aiWorkspace) = BuildAiPanel(_tabPanels[3]);
+        (_aiUrl, _aiToken) = BuildAiPanel(_tabPanels[3]);
         (_gptKey, _gptModel) = BuildGptPanel(_tabPanels[4]);
         (_haUrl, _haToken, _haLights, _haSensors, _haSwitches) = BuildHaPanel(_tabPanels[5]);
         // _haThresholds stored inside BuildHaPanel via instance field
@@ -620,22 +620,55 @@ public sealed class SettingsDialog : Form
         AddHint(p, "Needed after upgrading or if Discord voice members stop showing.", ref y);
     }
 
-    private static (TextBox url, TextBox key, TextBox workspace) BuildAiPanel(Panel p)
+    private (TextBox url, TextBox token) BuildAiPanel(Panel p)
     {
         int y = 16;
         AddSectionLabel(p, "SERVER URL", ref y);
-        var url = AddField(p, ref y, placeholder: "http://localhost:3001");
-        AddHint(p, "Local: http://localhost:3001   Docker/remote: http://<host>:<port>", ref y);
+        var url = AddField(p, ref y, placeholder: "http://<host>:8100");
+        AddHint(p, "The address of your BaumAI server", ref y);
 
-        AddSectionLabel(p, "API KEY", ref y);
-        var key = AddField(p, ref y);
-        AddHint(p, "AnythingLLM → ⚙ Settings → Security → API Keys → Generate", ref y);
+        AddSectionLabel(p, "PAIRING CODE", ref y);
+        int codeY = y;
+        var code = AddField(p, ref y);
+        code.Width = FieldW - 98;
+        var btnPair = MakeButton("Pair", AppTheme.Accent);
+        btnPair.SetBounds(FieldX + FieldW - 90, codeY, 90, 28);
+        p.Controls.Add(btnPair);
+        AddHint(p, "BaumAI web page → Pair Device → copy the code. It works once and expires after 5 minutes.", ref y);
 
-        AddSectionLabel(p, "WORKSPACE SLUG", ref y);
-        var ws = AddField(p, ref y, placeholder: "my-workspace");
-        AddHint(p, "From the URL: localhost:3001/workspace/{slug}  (lowercase-hyphenated)", ref y);
+        AddSectionLabel(p, "DEVICE TOKEN", ref y);
+        var token = AddField(p, ref y);
+        token.UseSystemPasswordChar = true;
+        AddHint(p, "Filled in by pairing. You can also paste an existing token (bat_…).", ref y);
 
-        return (url, key, ws);
+        btnPair.Click += async (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(code.Text))
+            {
+                ShowStatus("Enter a pairing code first.", success: false);
+                return;
+            }
+
+            btnPair.Enabled = false;
+            try
+            {
+                var issued = await BaumAIService.PairAsync(url.Text, code.Text.Trim());
+                if (IsDisposed) return;
+                token.Text = issued;
+                code.Clear();
+                ShowStatus("Paired with BaumAI. Click Save to keep it.", success: true);
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed) ShowStatus($"Pairing failed: {ex.Message}", success: false);
+            }
+            finally
+            {
+                if (!IsDisposed) btnPair.Enabled = true;
+            }
+        };
+
+        return (url, token);
     }
 
     private static (TextBox key, TextBox model) BuildGptPanel(Panel p)
@@ -1309,24 +1342,10 @@ public sealed class SettingsDialog : Form
         _discordClientId    .Text = secure.DiscordClientId;
         _discordClientSecret.Text = secure.DiscordClientSecret;
 
-        // AnythingLLM — URL + Workspace from file, key from secure storage
-        try
-        {
-            var path = Path.Combine(AppContext.BaseDirectory, "anythingllm-config.json");
-            if (File.Exists(path))
-            {
-                var cfg = JsonSerializer.Deserialize<AnythingLLMConfig>(
-                    File.ReadAllText(path),
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (cfg != null)
-                {
-                    _aiUrl      .Text = cfg.Url;
-                    _aiWorkspace.Text = cfg.Workspace;
-                }
-            }
-            _aiKey.Text = secure.AnythingLLMApiKey;
-        }
-        catch { }
+        // BaumAI — URL from file, device token from secure storage
+        var aiCfg = BaumAIService.LoadConfig();
+        _aiUrl  .Text = aiCfg.Url;
+        _aiToken.Text = aiCfg.Token;
 
         // ChatGPT — Model from file, key from secure storage
         try
@@ -1518,21 +1537,16 @@ public sealed class SettingsDialog : Form
                 DiscordClientId     = _discordClientId    .Text.Trim(),
                 DiscordClientSecret = _discordClientSecret.Text.Trim(),
                 ChatGptApiKey       = _gptKey             .Text.Trim(),
-                AnythingLLMApiKey   = _aiKey              .Text.Trim(),
+                BaumAIToken         = _aiToken            .Text.Trim(),
                 HaToken             = _haToken            .Text.Trim(),
                 Calendars           = calendars,
             });
 
             // ── Non-sensitive config → JSON files ─────────────────────────────
 
-            // AnythingLLM — URL + Workspace only (no key)
-            File.WriteAllText(Path.Combine(dir, "anythingllm-config.json"),
-                JsonSerializer.Serialize(new AnythingLLMConfig
-                {
-                    Url       = _aiUrl      .Text.Trim(),
-                    ApiKey    = "",   // stored securely
-                    Workspace = _aiWorkspace.Text.Trim(),
-                }, opts));
+            // BaumAI — URL only (no token)
+            File.WriteAllText(Path.Combine(dir, "baumai-config.json"),
+                JsonSerializer.Serialize(new { Url = _aiUrl.Text.Trim() }, opts));
 
             // ChatGPT — Model only (no key)
             File.WriteAllText(Path.Combine(dir, "chatgpt-config.json"),
@@ -1675,7 +1689,7 @@ public sealed class SettingsDialog : Form
     // Non-sensitive config files included in backup
     private static readonly string[] BackupFiles =
     {
-        "anythingllm-config.json",
+        "baumai-config.json",
         "chatgpt-config.json",
         "ha-config.json",
         "app-shortcuts.json",
@@ -1772,8 +1786,6 @@ public sealed class SettingsDialog : Form
                 // API keys were embedded in the JSON config files
                 if (TryExtractJsonSecret(backup, "chatgpt-config.json",     "ApiKey", out var gptKey))
                     payload.ChatGptApiKey = gptKey;
-                if (TryExtractJsonSecret(backup, "anythingllm-config.json", "ApiKey", out var aiKey))
-                    payload.AnythingLLMApiKey = aiKey;
                 if (TryExtractJsonSecret(backup, "ha-config.json",          "Token",  out var haToken))
                     payload.HaToken = haToken;
 

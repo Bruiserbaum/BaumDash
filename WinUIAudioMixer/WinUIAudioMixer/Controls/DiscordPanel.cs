@@ -6,13 +6,13 @@ using WinUIAudioMixer.Services;
 namespace WinUIAudioMixer.Controls;
 
 /// <summary>
-/// Right panel – togglable between Discord voice/chat view and AnythingLLM AI chat.
+/// Right panel – togglable between Discord voice/chat view and BaumAI chat.
 /// Tab bar sits at the top; toggle buttons switch the active view.
 /// </summary>
 public sealed class DiscordPanel : UserControl
 {
     private readonly DiscordService       _discord;
-    private readonly AnythingLLMService?  _aiSvc;
+    private readonly BaumAIService        _aiSvc;
     private readonly string?              _guildFilter;
 
     // State
@@ -70,6 +70,8 @@ public sealed class DiscordPanel : UserControl
     private readonly TextBox     _aiInput;
     private readonly Button      _aiMic;
     private readonly Button      _aiSend;
+    private bool                     _aiBusy;        // waiting on BaumAI
+    private CancellationTokenSource? _aiRecording;   // non-null while the mic is open
 
     // ChatGPT controls (inside _chatGptPanel)
     private readonly ChatGptService? _chatGptSvc;
@@ -106,7 +108,7 @@ public sealed class DiscordPanel : UserControl
     private const int ChatHeaderY = VoiceListY + VoiceListH + 12; // 334
     private const int ChatY       = ChatHeaderY + 30;             // 364
 
-    public DiscordPanel(DiscordService discord, AnythingLLMService? aiSvc = null, ChatGptService? chatGptSvc = null, GoogleCalendarService? calSvc = null, HomeAssistantService? haSvc = null, string? statusUrl = null)
+    public DiscordPanel(DiscordService discord, BaumAIService aiSvc, ChatGptService? chatGptSvc = null, GoogleCalendarService? calSvc = null, HomeAssistantService? haSvc = null, string? statusUrl = null)
     {
         _discord     = discord;
         _aiSvc       = aiSvc;
@@ -215,7 +217,7 @@ public sealed class DiscordPanel : UserControl
             ForeColor       = AppTheme.TextPrimary,
             Font            = AppTheme.FontLabel,
             BorderStyle     = BorderStyle.None,
-            PlaceholderText = "Ask AnythingLLM…",
+            PlaceholderText = "Ask BaumAI…",
         };
         _aiInput.KeyDown += (_, e) =>
         {
@@ -227,7 +229,7 @@ public sealed class DiscordPanel : UserControl
         };
 
         _aiMic = MakeFlatButton("MIC", AppTheme.BgCard, 42, 38);
-        _aiMic.Click += async (_, _) => await OnMicClickAsync(_aiInput, _aiMic);
+        _aiMic.Click += async (_, _) => await OnAiMicClickAsync();
 
         _aiSend = MakeFlatButton("Send", AppTheme.Accent, 72, 38);
         _aiSend.Click += async (_, _) => await OnAiSendAsync();
@@ -441,17 +443,10 @@ public sealed class DiscordPanel : UserControl
         if (ai && !_aiWelcomed)
         {
             _aiWelcomed = true;
-            if (_aiSvc == null || !_aiSvc.IsConfigured)
-                AppendAiMessage("System",
-                    "AnythingLLM is not configured.\n" +
-                    "Edit anythingllm-config.json next to the exe:\n" +
-                    "  • url       — e.g. http://localhost:3001\n" +
-                    "  • apiKey    — your AnythingLLM API key\n" +
-                    "  • workspace — your workspace slug\n" +
-                    "Then restart BaumDash.",
-                    AppTheme.Warning);
+            if (_aiSvc.IsConfigured)
+                AppendAiMessage("System", "Ready. Press MIC and talk, or type a message.", AppTheme.Success);
             else
-                _ = ShowReadyWithWorkspacesAsync();
+                ShowAiNotConfigured();
         }
 
         if (gpt && !_chatGptWelcomed)
@@ -595,28 +590,6 @@ public sealed class DiscordPanel : UserControl
         }
     }
 
-    private async Task ShowReadyWithWorkspacesAsync()
-    {
-        if (_aiSvc == null) return;
-
-        var workspaces = await _aiSvc.GetWorkspacesAsync();
-        if (workspaces != null && workspaces.Count > 0)
-        {
-            var lines = string.Join("\n", workspaces.Select(w => $"  • {w.Slug}  ({w.Name})"));
-            var current = _aiSvc.Workspace;
-            bool valid = workspaces.Any(w => w.Slug == current);
-            var color  = valid ? AppTheme.Success : AppTheme.Warning;
-            var status = valid
-                ? $"Ready — using workspace \"{current}\"."
-                : $"Workspace \"{current}\" not found!\n\nAvailable slugs — update anythingllm-config.json:\n{lines}";
-            AppendAiMessage("System", status, color);
-        }
-        else
-        {
-            AppendAiMessage("System", "Ready — ask me anything!", AppTheme.Success);
-        }
-    }
-
     // ── Speech-to-text ────────────────────────────────────────────────────────
 
     private async Task OnMicClickAsync(TextBox inputBox, Button micBtn)
@@ -668,37 +641,105 @@ public sealed class DiscordPanel : UserControl
 
     // ── AI chat ───────────────────────────────────────────────────────────────
 
+    private void ShowAiNotConfigured() =>
+        AppendAiMessage("System",
+            "BaumAI is not set up yet.\n" +
+            "Open Settings → BAUM AI, enter your server URL and pair this PC.",
+            AppTheme.Warning);
+
     private async Task OnAiSendAsync()
     {
         var q = _aiInput.Text.Trim();
-        if (string.IsNullOrEmpty(q)) return;
+        if (string.IsNullOrEmpty(q) || _aiBusy || _aiRecording != null) return;
 
-        if (_aiSvc == null || !_aiSvc.IsConfigured)
-        {
-            AppendAiMessage("System", "AnythingLLM not configured — see anythingllm-config.json.", AppTheme.Warning);
-            return;
-        }
+        if (!_aiSvc.IsConfigured) { ShowAiNotConfigured(); return; }
 
         _aiInput.Clear();
-        _aiSend.Enabled = false;
-        _aiSend.Text    = "…";
-        AppendAiMessage("You", q, AppTheme.Accent);
+        SetAiBusy(true);
+        try     { await AskAiAsync(q); }
+        finally { SetAiBusy(false); }
+        if (!IsDisposed) _aiInput.Focus();
+    }
 
+    /// <summary>
+    /// Records a message, transcribes it and sends it. Recording ends when the
+    /// speaker pauses, or when the button is pressed again.
+    /// </summary>
+    private async Task OnAiMicClickAsync()
+    {
+        if (_aiRecording != null) { _aiRecording.Cancel(); return; }
+        if (_aiBusy || _isListening) return;
+
+        if (!_aiSvc.IsConfigured) { ShowAiNotConfigured(); return; }
+
+        byte[]? wav;
+        _isListening     = true;
+        _aiRecording     = new CancellationTokenSource();
+        _aiSend.Enabled  = false;
+        _aiMic.Text      = "●REC";
+        _aiMic.BackColor = AppTheme.Danger;
         try
         {
-            var answer = await _aiSvc.ChatAsync(q);
-            AppendAiMessage("AI", answer, AppTheme.TextPrimary);
+            wav = await VoiceRecorder.RecordAsync(_aiRecording.Token);
+        }
+        catch (Exception ex)
+        {
+            CrashLogger.Error("Microphone recording failed", ex);
+            AppendAiMessage("Error",
+                $"Couldn't record from the microphone: {ex.Message}\n" +
+                "Check the Windows input device and microphone privacy settings.",
+                AppTheme.Danger);
+            return;
+        }
+        finally
+        {
+            _aiRecording.Dispose();
+            _aiRecording = null;
+            _isListening = false;
+            if (!IsDisposed)
+            {
+                _aiMic.Text      = "MIC";
+                _aiMic.BackColor = AppTheme.BgCard;
+                _aiSend.Enabled  = true;
+            }
+        }
+
+        SetAiBusy(true);
+        try
+        {
+            var text = wav == null ? "" : await _aiSvc.TranscribeAsync(wav);
+            if (text.Length == 0)
+                AppendAiMessage("System", "I didn't hear anything. Press MIC to try again.", AppTheme.Warning);
+            else
+                await AskAiAsync(text);
         }
         catch (Exception ex)
         {
             AppendAiMessage("Error", ex.Message, AppTheme.Danger);
         }
-        finally
+        finally { SetAiBusy(false); }
+    }
+
+    private async Task AskAiAsync(string question)
+    {
+        AppendAiMessage("You", question, AppTheme.Accent);
+        try
         {
-            _aiSend.Enabled = true;
-            _aiSend.Text    = "Send";
-            _aiInput.Focus();
+            AppendAiMessage("BaumAI", await _aiSvc.ChatAsync(question), AppTheme.TextPrimary);
         }
+        catch (Exception ex)
+        {
+            AppendAiMessage("Error", ex.Message, AppTheme.Danger);
+        }
+    }
+
+    private void SetAiBusy(bool busy)
+    {
+        _aiBusy = busy;
+        if (IsDisposed) return;
+        _aiSend.Enabled = !busy;
+        _aiMic .Enabled = !busy;
+        _aiSend.Text    = busy ? "…" : "Send";
     }
 
     private async Task OnChatGptSendAsync()
@@ -750,6 +791,7 @@ public sealed class DiscordPanel : UserControl
 
     private void AppendAiMessage(string role, string text, Color color)
     {
+        if (IsDisposed) return;
         _aiHistory.SelectionStart  = _aiHistory.TextLength;
         _aiHistory.SelectionLength = 0;
         _aiHistory.SelectionColor  = color;
@@ -1624,6 +1666,7 @@ public sealed class DiscordPanel : UserControl
     {
         if (disposing)
         {
+            _aiRecording?.Cancel();
             _pcTimer?.Stop();
             _pcTimer?.Dispose();
             _haTimer?.Stop();
