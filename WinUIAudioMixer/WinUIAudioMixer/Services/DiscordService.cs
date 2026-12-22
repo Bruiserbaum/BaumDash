@@ -61,6 +61,11 @@ public sealed class DiscordService : IDisposable
     public event Action<DiscordMessage>?         MessageReceived;
     public event Action<string?>?                GuildChanged;
     public event Action<bool>?                   StreamingStateChanged;
+    /// <summary>Raised once Discord has authorised us, when voice settings can be read and changed.</summary>
+    public event Action?                         VoiceReady;
+
+    public bool IsVoiceReady => _voiceReady && State == DiscordConnectionState.Connected;
+    private volatile bool _voiceReady;
 
     public DiscordConnectionState State         { get; private set; } = DiscordConnectionState.Disconnected;
     public bool    IsMicMuted        => _micMuted;
@@ -255,6 +260,8 @@ public sealed class DiscordService : IDisposable
     {
         await AuthenticateAsync();           // must succeed before voice commands work
         await SendCommandAsync("GET_VOICE_SETTINGS", new JsonObject());
+        _voiceReady = true;
+        VoiceReady?.Invoke();
         await PopulateGuildNamesAsync();
         await GetCurrentVoiceChannelAsync();
         // If not in a voice channel, still surface a guild name from the known guilds
@@ -856,6 +863,12 @@ public sealed class DiscordService : IDisposable
         MicMuteChanged?.Invoke(_micMuted);
     }
 
+    /// <summary>Discord's full voice settings, or null if it didn't answer.</summary>
+    public Task<JsonNode?> GetVoiceSettingsAsync() => SendCommandAsync("GET_VOICE_SETTINGS", new JsonObject());
+
+    /// <summary>Changes only the given fields and returns the resulting settings. Discord restores them when we disconnect.</summary>
+    public Task<JsonNode?> SetVoiceSettingsAsync(JsonObject settings) => SendCommandAsync("SET_VOICE_SETTINGS", settings);
+
     public Task ToggleMicMuteAsync() => SetMicMuteAsync(!_micMuted);
 
     /// <summary>Re-queries the list of servers the user belongs to.</summary>
@@ -1047,6 +1060,7 @@ public sealed class DiscordService : IDisposable
 
     private void SetState(DiscordConnectionState s)
     {
+        if (s != DiscordConnectionState.Connected) _voiceReady = false;
         State = s;
         ConnectionStateChanged?.Invoke(s);
         if (s != DiscordConnectionState.Connecting)

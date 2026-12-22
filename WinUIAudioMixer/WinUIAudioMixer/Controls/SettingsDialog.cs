@@ -43,7 +43,7 @@ public sealed class SettingsDialog : Form
     private RadioButton? _rbChannelStable, _rbChannelDev;
 
     // Discord tab visibility
-    private static readonly string[] DiscordTabNames = { "Discord", "AI Chat", "ChatGPT", "PC Perf", "Calendar", "Home Asst", "Apps", "Status" };
+    private static readonly string[] DiscordTabNames = { "Discord", "AI Chat", "ChatGPT", "PC Perf", "Calendar", "Home Asst", "Apps", "Status", "Audio Fun" };
     private CheckBox[]? _discordTabCheckboxes;
     private TextBox?    _statusUrlBox;
     private TextBox?     _bgPathBox;
@@ -72,7 +72,8 @@ public sealed class SettingsDialog : Form
     private const int VsbW      = 28;   // touch-friendly vertical scrollbar width
     private const int FieldW    = 676;  // width of a full-row text field (DlgW - 16*2 - 12)
     private const int FieldX    = 16;   // left margin for controls
-    private const int TabCount  = 7;
+    private const int TabCount  = 8;
+    public  const int AudioFunTab = 7;
     private const int CalEntryContentW = DlgW - 12 - VsbW; // usable width inside calendar scroll panel
 
     // ── Touch-friendly scroll panel ───────────────────────────────────────────
@@ -206,7 +207,7 @@ public sealed class SettingsDialog : Form
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
-    public SettingsDialog(Services.DiscordService discordSvc)
+    public SettingsDialog(Services.DiscordService discordSvc, SoundboardService soundboard, DiscordMicSwitcher discordMic, int startTab = 0)
     {
         _discordSvc = discordSvc;
 
@@ -222,8 +223,8 @@ public sealed class SettingsDialog : Form
         Load           += (_, _) => AppTheme.ApplyDarkTitleBar(Handle);
 
         // ── Tab buttons ───────────────────────────────────────────────────────
-        string[] labels = { "GENERAL", "WEATHER", "DISCORD", "BAUM AI", "CHATGPT", "HOME ASSISTANT", "CALENDAR" };
-        int[]    widths = { 78, 80, 80, 112, 80, 132, 82 };
+        string[] labels = { "GENERAL", "WEATHER", "DISCORD", "BAUM AI", "CHATGPT", "HOME ASST", "CALENDAR", "AUDIO FUN" };
+        int[]    widths = { 74, 78, 78, 108, 78, 92, 82, 88 };
         _tabBtns   = new Button[TabCount];
         _tabPanels = new Panel[TabCount];
 
@@ -243,7 +244,7 @@ public sealed class SettingsDialog : Form
             };
             _tabBtns[i].SetBounds(tx, 6, widths[i], 26);
             _tabBtns[i].Click += (_, _) => ShowTab(idx);
-            tx += widths[i] + 4;
+            tx += widths[i] + 3;
 
             _tabPanels[i] = new Panel
             {
@@ -264,6 +265,7 @@ public sealed class SettingsDialog : Form
         (_haUrl, _haToken, _haLights, _haSensors, _haSwitches) = BuildHaPanel(_tabPanels[5]);
         // _haThresholds stored inside BuildHaPanel via instance field
         BuildCalendarPanel(_tabPanels[6]);
+        _tabPanels[AudioFunTab].Controls.Add(new SoundboardSetupPanel(soundboard, discordMic) { Dock = DockStyle.Fill });
 
         // ── Separator lines ───────────────────────────────────────────────────
         var sep1 = new Panel { BackColor = AppTheme.Border };
@@ -317,6 +319,7 @@ public sealed class SettingsDialog : Form
 
         // ── Load current values ───────────────────────────────────────────────
         LoadAllSettings();
+        ShowTab(startTab);
     }
 
     // ── Tab switching ─────────────────────────────────────────────────────────
@@ -1147,17 +1150,11 @@ public sealed class SettingsDialog : Form
         AddSectionLabel(scroll, "DISCORD PANEL TABS  (uncheck to hide)", ref y);
 
         _discordTabCheckboxes = new CheckBox[DiscordTabNames.Length];
-        // Row 1: first 4 tabs; Row 2: last 4 tabs
-        int tabRow1Y = y;
-        int tabRow2Y = y + 26;
-        int[] row1Cols = { 0, 1, 2, 3 };
-        int[] row2Cols = { 4, 5, 6, 7 };
-        int colW = (FieldW - FieldX) / 4;
+        const int tabsPerRow = 5;
+        int colW = (FieldW - FieldX) / tabsPerRow;
 
         for (int i = 0; i < DiscordTabNames.Length; i++)
         {
-            int col = i < 4 ? i : i - 4;
-            int rowY = i < 4 ? tabRow1Y : tabRow2Y;
             var chk = new CheckBox
             {
                 Text      = DiscordTabNames[i],
@@ -1165,14 +1162,14 @@ public sealed class SettingsDialog : Form
                 Font      = AppTheme.FontLabel,
                 ForeColor = AppTheme.TextPrimary,
                 BackColor = Color.Transparent,
-                Location  = new Point(FieldX + col * colW, rowY),
+                Location  = new Point(FieldX + i % tabsPerRow * colW, y + i / tabsPerRow * 26),
                 Size      = new Size(colW, 22),
                 Cursor    = Cursors.Hand,
             };
             _discordTabCheckboxes[i] = chk;
             scroll.Controls.Add(chk);
         }
-        y = tabRow2Y + 26;
+        y += (DiscordTabNames.Length + tabsPerRow - 1) / tabsPerRow * 26;
 
         // ── Status Page URL ───────────────────────────────────────────────────
         y += 2;
@@ -1763,6 +1760,7 @@ public sealed class SettingsDialog : Form
         "app-shortcuts.json",
         "general-config.json",
         "weather-config.json",
+        "soundboard-config.json",
     };
 
     // Key used to embed secrets in the backup JSON
