@@ -17,7 +17,7 @@ public sealed class MainForm : Form
     private readonly AudioNotificationService _audioNotifySvc;
     private readonly DiscordService           _discordSvc;
     private readonly HomeAssistantService?    _haSvc;
-    private readonly AnythingLLMService?      _aiSvc;
+    private readonly BombAgentService?        _aiSvc;
     private readonly ChatGptService?          _chatGptSvc;
     private readonly GoogleCalendarService?   _calSvc;
     private readonly WeatherService?          _weatherSvc;
@@ -84,9 +84,9 @@ public sealed class MainForm : Form
         var haConfig = HomeAssistantService.LoadConfig();
         _haSvc = haConfig != null ? new HomeAssistantService(haConfig) : null;
 
-        // AnythingLLM: anythingllm-config.json next to the exe (optional)
-        var aiConfig = AnythingLLMService.LoadConfig();
-        _aiSvc = aiConfig != null ? new AnythingLLMService(aiConfig) : null;
+        // Bomb Agent: bomb-agent-config.json next to the exe
+        var aiConfig = BombAgentService.LoadConfig();
+        _aiSvc = new BombAgentService(aiConfig);
 
         // ChatGPT: chatgpt-config.json next to the exe (optional)
         var gptConfig = ChatGptService.LoadConfig();
@@ -954,17 +954,16 @@ public sealed class MainForm : Form
             "   Light and switch buttons appear in the left panel.\r\n" +
             "   Sensor readings refresh every 30 seconds.\r\n" +
             "\r\n" +
-            "ANYTHINGLLM SETUP\r\n" +
+            "BOMB AGENT SETUP\r\n" +
             "─────────────────────────────────────────────────\r\n" +
-            "1. Install AnythingLLM from anythingllm.com.\r\n" +
-            "2. Open Settings → ANYTHING LLM tab.\r\n" +
+            "1. Install your AI server (e.g. LM Studio, Ollama).\r\n" +
+            "2. Open Settings → AI Chat tab.\r\n" +
             "3. SERVER URL:\r\n" +
-            "   • Local:   http://localhost:3001\r\n" +
-            "   • Remote:  http://<host>:<port>\r\n" +
-            "4. API KEY: AnythingLLM → ⚙ Settings → Security → API Keys\r\n" +
-            "5. WORKSPACE SLUG: from the URL of your workspace\r\n" +
-            "   e.g. localhost:3001/workspace/general → \"general\"\r\n" +
-            "6. Click Save, restart, then use the AI CHAT tab.\r\n" +
+            "   • Local:   http://localhost:1234/v1\r\n" +
+            "   • Remote:  http://<host>:<port>/v1\r\n" +
+            "4. API KEY: optional — stored encrypted via Windows DPAPI.\r\n" +
+            "5. MODEL: your model/agent name, e.g. bomb-agent\r\n" +
+            "6. Click Save, restart, then use the BOMB AGENT tab.\r\n" +
             "\r\n" +
             "CHATGPT SETUP\r\n" +
             "─────────────────────────────────────────────────\r\n" +

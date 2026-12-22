@@ -7,6 +7,7 @@ public sealed class SecurePayload
     public string DiscordClientSecret { get; set; } = "";
     public string ChatGptApiKey       { get; set; } = "";
     public string AnythingLLMApiKey   { get; set; } = "";
+    public string BombAgentApiKey     { get; set; } = "";
     public string HaToken             { get; set; } = "";
     /// <summary>iCal calendar URLs — contain embedded auth tokens so treated as secrets.</summary>
     public List<CalendarEntry> Calendars { get; set; } = new();

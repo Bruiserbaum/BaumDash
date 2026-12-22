@@ -13,7 +13,7 @@ public sealed class SettingsDialog : Form
     private readonly TextBox _discordClientId;
     private readonly TextBox _discordClientSecret;
 
-    private readonly TextBox _aiUrl, _aiKey, _aiWorkspace;
+    private readonly TextBox _aiUrl, _aiKey, _aiModel;
 
     private readonly TextBox _gptKey, _gptModel;
 
@@ -41,7 +41,7 @@ public sealed class SettingsDialog : Form
     private RadioButton? _rbChannelStable, _rbChannelDev;
 
     // Discord tab visibility
-    private static readonly string[] DiscordTabNames = { "Discord", "AI Chat", "ChatGPT", "PC Perf", "Calendar", "Home Asst", "Apps", "Status" };
+    private static readonly string[] DiscordTabNames = { "Discord", "Bomb Agent", "ChatGPT", "PC Perf", "Calendar", "Home Asst", "Apps", "Status" };
     private CheckBox[]? _discordTabCheckboxes;
     private TextBox?    _statusUrlBox;
     private TextBox?     _bgPathBox;
@@ -254,7 +254,7 @@ public sealed class SettingsDialog : Form
         (_weatherLat, _weatherLon, _weatherUnit) = BuildWeatherPanel(_tabPanels[1]);
         (_discordClientId, _discordClientSecret) = BuildDiscordPanel(_tabPanels[2]);
         AddDiscordAuthSection(_tabPanels[2]);
-        (_aiUrl, _aiKey, _aiWorkspace) = BuildAiPanel(_tabPanels[3]);
+        (_aiUrl, _aiKey, _aiModel) = BuildAiPanel(_tabPanels[3]);
         (_gptKey, _gptModel) = BuildGptPanel(_tabPanels[4]);
         (_haUrl, _haToken, _haLights, _haSensors, _haSwitches) = BuildHaPanel(_tabPanels[5]);
         // _haThresholds stored inside BuildHaPanel via instance field
@@ -624,18 +624,18 @@ public sealed class SettingsDialog : Form
     {
         int y = 16;
         AddSectionLabel(p, "SERVER URL", ref y);
-        var url = AddField(p, ref y, placeholder: "http://localhost:3001");
-        AddHint(p, "Local: http://localhost:3001   Docker/remote: http://<host>:<port>", ref y);
+        var url = AddField(p, ref y, placeholder: "http://localhost:1234/v1");
+        AddHint(p, "OpenAI-compatible endpoint for the bomb agent, e.g. http://192.168.x.x:1234/v1", ref y);
 
-        AddSectionLabel(p, "API KEY", ref y);
+        AddSectionLabel(p, "API KEY  (optional)", ref y);
         var key = AddField(p, ref y);
-        AddHint(p, "AnythingLLM → ⚙ Settings → Security → API Keys → Generate", ref y);
+        AddHint(p, "Leave blank for local servers (LM Studio, Ollama). Stored encrypted via Windows DPAPI.", ref y);
 
-        AddSectionLabel(p, "WORKSPACE SLUG", ref y);
-        var ws = AddField(p, ref y, placeholder: "my-workspace");
-        AddHint(p, "From the URL: localhost:3001/workspace/{slug}  (lowercase-hyphenated)", ref y);
+        AddSectionLabel(p, "MODEL", ref y);
+        var model = AddField(p, ref y, placeholder: "bomb-agent");
+        AddHint(p, "Your model or agent name as served by the endpoint.", ref y);
 
-        return (url, key, ws);
+        return (url, key, model);
     }
 
     private static (TextBox key, TextBox model) BuildGptPanel(Panel p)
@@ -1309,22 +1309,22 @@ public sealed class SettingsDialog : Form
         _discordClientId    .Text = secure.DiscordClientId;
         _discordClientSecret.Text = secure.DiscordClientSecret;
 
-        // AnythingLLM — URL + Workspace from file, key from secure storage
+        // Bomb Agent — URL from file, key from secure storage
         try
         {
-            var path = Path.Combine(AppContext.BaseDirectory, "anythingllm-config.json");
+            var path = Path.Combine(AppContext.BaseDirectory, "bomb-agent-config.json");
             if (File.Exists(path))
             {
-                var cfg = JsonSerializer.Deserialize<AnythingLLMConfig>(
+                var cfg = JsonSerializer.Deserialize<BombAgentConfig>(
                     File.ReadAllText(path),
                     new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                 if (cfg != null)
                 {
-                    _aiUrl      .Text = cfg.Url;
-                    _aiWorkspace.Text = cfg.Workspace;
+                    _aiUrl   .Text = cfg.Url;
+                    _aiModel .Text = cfg.Model;
                 }
             }
-            _aiKey.Text = secure.AnythingLLMApiKey;
+            _aiKey.Text = secure.BombAgentApiKey;
         }
         catch { }
 
@@ -1518,20 +1518,20 @@ public sealed class SettingsDialog : Form
                 DiscordClientId     = _discordClientId    .Text.Trim(),
                 DiscordClientSecret = _discordClientSecret.Text.Trim(),
                 ChatGptApiKey       = _gptKey             .Text.Trim(),
-                AnythingLLMApiKey   = _aiKey              .Text.Trim(),
+                BombAgentApiKey     = _aiKey              .Text.Trim(),
                 HaToken             = _haToken            .Text.Trim(),
                 Calendars           = calendars,
             });
 
             // ── Non-sensitive config → JSON files ─────────────────────────────
 
-            // AnythingLLM — URL + Workspace only (no key)
-            File.WriteAllText(Path.Combine(dir, "anythingllm-config.json"),
-                JsonSerializer.Serialize(new AnythingLLMConfig
+            // Bomb Agent — URL + Model only (key stored securely)
+            File.WriteAllText(Path.Combine(dir, "bomb-agent-config.json"),
+                JsonSerializer.Serialize(new BombAgentConfig
                 {
-                    Url       = _aiUrl      .Text.Trim(),
-                    ApiKey    = "",   // stored securely
-                    Workspace = _aiWorkspace.Text.Trim(),
+                    Url    = _aiUrl  .Text.Trim(),
+                    ApiKey = "",   // stored securely
+                    Model  = string.IsNullOrWhiteSpace(_aiModel.Text) ? "bomb-agent" : _aiModel.Text.Trim(),
                 }, opts));
 
             // ChatGPT — Model only (no key)
@@ -1676,6 +1676,7 @@ public sealed class SettingsDialog : Form
     private static readonly string[] BackupFiles =
     {
         "anythingllm-config.json",
+        "bomb-agent-config.json",
         "chatgpt-config.json",
         "ha-config.json",
         "app-shortcuts.json",
@@ -1774,6 +1775,8 @@ public sealed class SettingsDialog : Form
                     payload.ChatGptApiKey = gptKey;
                 if (TryExtractJsonSecret(backup, "anythingllm-config.json", "ApiKey", out var aiKey))
                     payload.AnythingLLMApiKey = aiKey;
+                if (TryExtractJsonSecret(backup, "bomb-agent-config.json", "ApiKey", out var bombKey))
+                    payload.BombAgentApiKey = bombKey;
                 if (TryExtractJsonSecret(backup, "ha-config.json",          "Token",  out var haToken))
                     payload.HaToken = haToken;
 
