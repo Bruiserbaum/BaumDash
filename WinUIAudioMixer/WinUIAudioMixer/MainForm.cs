@@ -16,11 +16,13 @@ public sealed class MainForm : Form
     private readonly AudioSessionService      _audioSessionSvc = new();
     private readonly AudioNotificationService _audioNotifySvc;
     private readonly DiscordService           _discordSvc;
+    private readonly DiscordMicSwitcher       _discordMicSwitcher;
     private readonly HomeAssistantService?    _haSvc;
-    private readonly AnythingLLMService?      _aiSvc;
+    private readonly BaumAIService            _aiSvc = new();
     private readonly ChatGptService?          _chatGptSvc;
     private readonly GoogleCalendarService?   _calSvc;
     private readonly WeatherService?          _weatherSvc;
+    private readonly SoundboardService        _soundboardSvc   = new();
     private MediaSessionService?              _mediaSvc;
 
     // Panels
@@ -79,14 +81,11 @@ public sealed class MainForm : Form
         // Discord: client ID loaded from secure storage
         var clientId = LoadDiscordClientId();
         _discordSvc = new DiscordService(clientId);
+        _discordMicSwitcher = new DiscordMicSwitcher(_discordSvc, _soundboardSvc);
 
         // Home Assistant: ha-config.json next to the exe (optional)
         var haConfig = HomeAssistantService.LoadConfig();
         _haSvc = haConfig != null ? new HomeAssistantService(haConfig) : null;
-
-        // AnythingLLM: anythingllm-config.json next to the exe (optional)
-        var aiConfig = AnythingLLMService.LoadConfig();
-        _aiSvc = aiConfig != null ? new AnythingLLMService(aiConfig) : null;
 
         // ChatGPT: chatgpt-config.json next to the exe (optional)
         var gptConfig = ChatGptService.LoadConfig();
@@ -403,7 +402,9 @@ public sealed class MainForm : Form
         _devicePanel  = new AudioDevicePanel(_audioDeviceSvc) { Dock = DockStyle.Fill };
         _volumePanel  = new AppVolumePanel(_audioSessionSvc, _weatherSvc) { Dock = DockStyle.Fill };
         _mediaPanel   = new MediaPanel()                                 { Dock = DockStyle.Fill };
-        _discordPanel = new DiscordPanel(_discordSvc, _aiSvc, _chatGptSvc, _calSvc, _haSvc, _statusUrl) { Dock = DockStyle.Fill };
+        _discordPanel = new DiscordPanel(_discordSvc, _aiSvc, _chatGptSvc, _calSvc, _haSvc, _statusUrl, _soundboardSvc) { Dock = DockStyle.Fill };
+
+        _discordPanel.SoundboardSetupRequested += () => OpenSettings(SettingsDialog.AudioFunTab);
 
         // Media control event wiring
         _mediaPanel.PlayPauseRequested += async () => { if (_mediaSvc != null) await _mediaSvc.TogglePlayPauseAsync(); };
@@ -493,9 +494,11 @@ public sealed class MainForm : Form
 
     // ── Audio changed callback ────────────────────────────────────────────────
 
-    private void OnSettingsClick(object? sender, EventArgs e)
+    private void OnSettingsClick(object? sender, EventArgs e) => OpenSettings();
+
+    private void OpenSettings(int tab = 0)
     {
-        using var dlg = new SettingsDialog();
+        using var dlg = new SettingsDialog(_discordSvc, _soundboardSvc, _discordMicSwitcher, tab);
         dlg.ShowDialog(this);
         ApplySettingsRefresh();
     }
@@ -521,6 +524,7 @@ public sealed class MainForm : Form
                     ApplyLayout(cfg.LayoutProfile ?? "auto");
                     _discordPanel?.ApplyTabVisibility(cfg.HiddenDiscordTabs ?? new List<string>());
                     _discordPanel?.SetStatusUrl(cfg.StatusUrl ?? "");
+                    _discordPanel?.ApplyServerPreference();
                 }
             }
         }
@@ -570,6 +574,7 @@ public sealed class MainForm : Form
         {
             _devicePanel?.LoadDevices();
             _volumePanel?.LoadSessions();
+            _soundboardSvc.ApplyAsync();
         }
         catch (Exception ex)
         {
@@ -590,6 +595,7 @@ public sealed class MainForm : Form
             {
                 if (IsHandleCreated && !IsDisposed)
                     BeginInvoke(OnAudioChanged);
+                _soundboardSvc.RestartAsync();
             });
             // Give monitors time to re-enumerate, then fix window position
             Task.Delay(3000).ContinueWith(_ =>
@@ -933,13 +939,16 @@ public sealed class MainForm : Form
             "• If voice members show 0 or state is wrong, open\r\n" +
             "  Settings → DISCORD → click Reauthorize Discord, then\r\n" +
             "  reconnect and click Authorize in the Discord popup.\r\n" +
+            "• To choose which server the tab shows, open Settings →\r\n" +
+            "  DISCORD → Server to Show. Automatic follows your voice\r\n" +
+            "  channel and shows messages from every server.\r\n" +
             "• The MESSAGES box shows incoming notifications (DMs,\r\n" +
             "  mentions) and voice-channel text chat in real time.\r\n" +
             "  History is kept for the current session only.\r\n" +
             "\r\n" +
             "HOME ASSISTANT SETUP\r\n" +
             "─────────────────────────────────────────────────\r\n" +
-            "1. Open Settings → HOME ASSISTANT tab.\r\n" +
+            "1. Open Settings → HOME ASST tab.\r\n" +
             "2. SERVER URL — your Nabu Casa or local address:\r\n" +
             "   e.g. https://xxxxx.ui.nabu.casa\r\n" +
             "3. LONG-LIVED ACCESS TOKEN:\r\n" +
@@ -954,17 +963,14 @@ public sealed class MainForm : Form
             "   Light and switch buttons appear in the left panel.\r\n" +
             "   Sensor readings refresh every 30 seconds.\r\n" +
             "\r\n" +
-            "ANYTHINGLLM SETUP\r\n" +
+            "BAUM AI SETUP\r\n" +
             "─────────────────────────────────────────────────\r\n" +
-            "1. Install AnythingLLM from anythingllm.com.\r\n" +
-            "2. Open Settings → ANYTHING LLM tab.\r\n" +
-            "3. SERVER URL:\r\n" +
-            "   • Local:   http://localhost:3001\r\n" +
-            "   • Remote:  http://<host>:<port>\r\n" +
-            "4. API KEY: AnythingLLM → ⚙ Settings → Security → API Keys\r\n" +
-            "5. WORKSPACE SLUG: from the URL of your workspace\r\n" +
-            "   e.g. localhost:3001/workspace/general → \"general\"\r\n" +
-            "6. Click Save, restart, then use the AI CHAT tab.\r\n" +
+            "1. Open Settings → BAUM AI tab.\r\n" +
+            "2. SERVER URL: e.g. http://<host>:8100\r\n" +
+            "3. In the BaumAI web page, choose Pair Device and copy the code.\r\n" +
+            "4. Paste it under PAIRING CODE and click Pair.\r\n" +
+            "5. Click Save, then use the AI CHAT tab.\r\n" +
+            "   Press MIC and talk. It sends when you pause.\r\n" +
             "\r\n" +
             "CHATGPT SETUP\r\n" +
             "─────────────────────────────────────────────────\r\n" +
@@ -984,6 +990,17 @@ public sealed class MainForm : Form
             "   → copy the 'Secret address in iCal format' URL.\r\n" +
             "4. Paste the URL and give the calendar a name.\r\n" +
             "5. Click Save, restart, then use the CALENDAR tab.\r\n" +
+            "\r\n" +
+            "AUDIO FUN — SOUNDS IN YOUR MIC\r\n" +
+            "─────────────────────────────────────────────────\r\n" +
+            "Open Settings → AUDIO FUN and follow the steps. They cover\r\n" +
+            "your mic, the free VB-CABLE driver and Discord, and show\r\n" +
+            "which ones are done.\r\n" +
+            "• Your mic is the one picked in the AUDIO DEVICES panel.\r\n" +
+            "• If you set Discord up by hand, switch it back to your\r\n" +
+            "  real mic when BaumDash isn't running.\r\n" +
+            "• Tap + to add MP3 or WAV files. Right-click (or press and\r\n" +
+            "  hold) a sound to remove it.\r\n" +
             "\r\n" +
             "BACKUP & RESTORE\r\n" +
             "─────────────────────────────────────────────────\r\n" +
@@ -1060,12 +1077,14 @@ public sealed class MainForm : Form
             _mediaWatchdog?.Stop();
             _mediaWatchdog?.Dispose();
             _audioNotifySvc.Dispose();
+            _discordMicSwitcher.Dispose();
             _discordSvc    .Dispose();
             _haSvc         ?.Dispose();
-            _aiSvc         ?.Dispose();
+            _aiSvc          .Dispose();
             _chatGptSvc    ?.Dispose();
             _weatherSvc    ?.Dispose();
             _mediaSvc      ?.Dispose();
+            _soundboardSvc .Dispose();
         }
         base.Dispose(disposing);
     }

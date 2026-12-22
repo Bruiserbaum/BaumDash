@@ -47,18 +47,19 @@ BaumDash is a fixed 4-column panel:
 
 ### Right Panel — Tabs
 
-The right panel contains 8 tabs. Each tab can be shown or hidden from Settings.
+The right panel contains 9 tabs. Each tab can be shown or hidden from Settings.
 
 | Tab | What it does |
 |-----|-------------|
 | **Discord** | Live voice channel member list, mic mute toggle, Go Live button, incoming message feed |
-| **AI Chat** | Chat against a local [AnythingLLM](https://anythingllm.com/) workspace with voice input support |
+| **AI Chat** | Talk or type to your [BaumAI](https://github.com/Bruiserbaum/BaumAI) server. Press MIC, speak, and it sends when you pause |
 | **ChatGPT** | Chat against OpenAI ChatGPT with voice input support |
 | **PC Perf** | Real-time CPU usage + temperature, GPU, RAM, disk, network, and per-drive metrics |
 | **Calendar** | Month calendar grid + upcoming events from any Google Calendar or iCal URL |
 | **Home Asst** | Toggle lights and switches, view live sensor readings via Home Assistant |
 | **Apps** | Customisable app launcher grid — add any installed app as a tile |
 | **Status** | Embedded browser (WebView2) showing any URL — useful for status dashboards |
+| **Audio Fun** | Soundboard that plays applause, air horn, rimshot and other reactions into your mic feed |
 
 ---
 
@@ -91,8 +92,24 @@ The right panel contains 8 tabs. Each tab can be shown or hidden from Settings.
 - **Import** on a new machine to restore everything instantly
 
 ### Security
-- Discord, ChatGPT, AnythingLLM, and Home Assistant credentials are stored encrypted in `baum-secure.dat` using **Windows DPAPI** — only the current user on this machine can decrypt them
+- Discord, ChatGPT, BaumAI, and Home Assistant credentials are stored encrypted in `baum-secure.dat` using **Windows DPAPI** — only the current user on this machine can decrypt them
 - Non-sensitive settings (URLs, entity IDs, layout preferences) remain in plain JSON for easy manual editing
+
+### Audio Fun (soundboard)
+Windows can't add sound to a real microphone, so BaumDash mixes your mic and the sounds together and sends the result to a virtual one. **Settings → AUDIO FUN** (or **SETUP** on the Audio Fun tab) walks through the one-time setup and ticks off each step it can check:
+
+1. **Microphone** and **speakers**: the same ones as in the Audio Devices panel.
+2. **Virtual cable**: download [VB-CABLE](https://vb-audio.com/Cable/) (free), run its setup as administrator and restart the PC.
+3. **Mic feed**: turn it on. It resumes by itself on later launches.
+4. **Discord**: tap **DO IT FOR ME** and BaumDash switches Discord to the cable while the feed is on, and back when it stops or BaumDash closes. To do it by hand, in Discord → Voice & Video set **Input Device** to `CABLE Output` and **Noise Suppression** to `None`. Otherwise Discord filters out applause as background noise.
+
+- 12 starter sounds are built in. **+** adds your own (MP3, WAV, M4A, WMA or FLAC, up to 60 seconds), with loudness evened out automatically
+- Right-click or press and hold a sound to remove it. Right-click **+** to restore starter sounds
+- **HEAR IT** also plays sounds on your own speakers. With the mic feed off, sounds only play there
+- The mic mute button silences your voice but not the sounds
+- If you set Discord up by hand, switch its input back to your real mic when BaumDash isn't running
+- While the mic feed is on, Windows may not go to sleep by itself
+- Settings backups include the sound list but not the audio files you added
 
 ---
 
@@ -118,7 +135,7 @@ All config lives next to `WinUIAudioMixer.exe`. Use the **Settings** dialog to c
 
 ### Settings Dialog
 
-Open with the **⚙** button. Seven tabs:
+Open with the **⚙** button. Eight tabs:
 
 #### General
 | Setting | Description |
@@ -131,7 +148,7 @@ Open with the **⚙** button. Seven tabs:
 | Release Channel | Stable (recommended) or Dev (pre-release builds) |
 | Background Image | Optional wallpaper behind all panels with blend mode and opacity |
 | Status Page URL | URL displayed in the Status tab |
-| Discord Panel Tabs | Show/hide any of the 8 right-panel tabs |
+| Discord Panel Tabs | Show/hide any of the 9 right-panel tabs |
 
 #### Weather
 Configure location (latitude/longitude) and unit (°F / °C).
@@ -139,8 +156,10 @@ Configure location (latitude/longitude) and unit (°F / °C).
 #### Discord
 Enter your Discord **Client ID** and **Client Secret** from [discord.com/developers](https://discord.com/developers/applications). A reauthorise button is available if the stored token expires.
 
-#### AnythingLLM
-Enter your local AnythingLLM **server URL**, **API key**, and **workspace slug**.
+**Server to Show** picks which of your servers the Discord tab displays: its name in the header and its messages in the feed. *Automatic* follows your current voice channel and shows messages from every server. The voice member list always shows the channel you are in.
+
+#### BaumAI
+Enter your BaumAI **server URL** (e.g. `http://<host>:8100`), then pair this PC: in the BaumAI web page choose **Pair Device**, copy the code, paste it under **Pairing code** and click **Pair**. The chat model is whichever one is selected in BaumAI's own settings.
 
 #### ChatGPT
 Enter your OpenAI **API key** and preferred **model** (e.g. `gpt-4o`).
@@ -150,6 +169,9 @@ Enter your Home Assistant **server URL** and a **long-lived access token**. Add 
 
 #### Calendar
 Add one or more calendars with a **name** and **iCal URL**. Google Calendar iCal URLs are found under Settings → Integrate calendar → *Secret address in iCal format*.
+
+#### Audio Fun
+Guided setup for the soundboard: microphone, speakers, virtual cable, mic feed and Discord. Changes apply straight away, without Save.
 
 ---
 
@@ -161,9 +183,10 @@ Add one or more calendars with a **name** and **iCal URL**. Google Calendar iCal
 | `weather-config.json` | Latitude, longitude, unit |
 | `ha-config.json` | Home Assistant URL, token, lights, switches, sensors |
 | `chatgpt-config.json` | OpenAI model |
-| `anythingllm-config.json` | Server URL and workspace slug |
+| `baumai-config.json` | BaumAI server URL (the device token is in `baum-secure.dat`) |
 | `gcalendar-config.json` | Calendar names and iCal URLs |
 | `app-shortcuts.json` | App launcher tile list |
+| `soundboard-config.json` | Audio Fun switches, volume and sound list (added files are copied to `sounds\`) |
 | `baum-secure.dat` | Encrypted credentials (DPAPI — do not share) |
 | `window-state.json` | Last window position and size |
 
@@ -211,12 +234,10 @@ Add one or more calendars with a **name** and **iCal URL**. Google Calendar iCal
 }
 ```
 
-### AnythingLLM (`anythingllm-config.json`)
+### BaumAI (`baumai-config.json`)
 ```json
 {
-  "url": "http://localhost:3001",
-  "apiKey": "YOUR_API_KEY",
-  "workspace": "your-workspace-slug"
+  "url": "http://<host>:8100"
 }
 ```
 

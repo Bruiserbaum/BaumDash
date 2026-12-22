@@ -12,8 +12,10 @@ public sealed class SettingsDialog : Form
 
     private readonly TextBox _discordClientId;
     private readonly TextBox _discordClientSecret;
+    private readonly Services.DiscordService _discordSvc;
+    private readonly ComboBox _discordServerCombo;
 
-    private readonly TextBox _aiUrl, _aiKey, _aiWorkspace;
+    private readonly TextBox _aiUrl, _aiToken;
 
     private readonly TextBox _gptKey, _gptModel;
 
@@ -41,7 +43,7 @@ public sealed class SettingsDialog : Form
     private RadioButton? _rbChannelStable, _rbChannelDev;
 
     // Discord tab visibility
-    private static readonly string[] DiscordTabNames = { "Discord", "AI Chat", "ChatGPT", "PC Perf", "Calendar", "Home Asst", "Apps", "Status" };
+    private static readonly string[] DiscordTabNames = { "Discord", "AI Chat", "ChatGPT", "PC Perf", "Calendar", "Home Asst", "Apps", "Status", "Audio Fun" };
     private CheckBox[]? _discordTabCheckboxes;
     private TextBox?    _statusUrlBox;
     private TextBox?     _bgPathBox;
@@ -70,7 +72,8 @@ public sealed class SettingsDialog : Form
     private const int VsbW      = 28;   // touch-friendly vertical scrollbar width
     private const int FieldW    = 676;  // width of a full-row text field (DlgW - 16*2 - 12)
     private const int FieldX    = 16;   // left margin for controls
-    private const int TabCount  = 7;
+    private const int TabCount  = 8;
+    public  const int AudioFunTab = 7;
     private const int CalEntryContentW = DlgW - 12 - VsbW; // usable width inside calendar scroll panel
 
     // ── Touch-friendly scroll panel ───────────────────────────────────────────
@@ -204,8 +207,10 @@ public sealed class SettingsDialog : Form
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
-    public SettingsDialog()
+    public SettingsDialog(Services.DiscordService discordSvc, SoundboardService soundboard, DiscordMicSwitcher discordMic, int startTab = 0)
     {
+        _discordSvc = discordSvc;
+
         Text            = "BaumDash – Settings";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         BackColor       = AppTheme.BgDeep;
@@ -218,8 +223,8 @@ public sealed class SettingsDialog : Form
         Load           += (_, _) => AppTheme.ApplyDarkTitleBar(Handle);
 
         // ── Tab buttons ───────────────────────────────────────────────────────
-        string[] labels = { "GENERAL", "WEATHER", "DISCORD", "ANYTHING LLM", "CHATGPT", "HOME ASSISTANT", "CALENDAR" };
-        int[]    widths = { 78, 80, 80, 112, 80, 132, 82 };
+        string[] labels = { "GENERAL", "WEATHER", "DISCORD", "BAUM AI", "CHATGPT", "HOME ASST", "CALENDAR", "AUDIO FUN" };
+        int[]    widths = { 74, 78, 78, 88, 78, 92, 102, 88 };
         _tabBtns   = new Button[TabCount];
         _tabPanels = new Panel[TabCount];
 
@@ -239,7 +244,7 @@ public sealed class SettingsDialog : Form
             };
             _tabBtns[i].SetBounds(tx, 6, widths[i], 26);
             _tabBtns[i].Click += (_, _) => ShowTab(idx);
-            tx += widths[i] + 4;
+            tx += widths[i] + 3;
 
             _tabPanels[i] = new Panel
             {
@@ -254,11 +259,13 @@ public sealed class SettingsDialog : Form
         (_weatherLat, _weatherLon, _weatherUnit) = BuildWeatherPanel(_tabPanels[1]);
         (_discordClientId, _discordClientSecret) = BuildDiscordPanel(_tabPanels[2]);
         AddDiscordAuthSection(_tabPanels[2]);
-        (_aiUrl, _aiKey, _aiWorkspace) = BuildAiPanel(_tabPanels[3]);
+        _discordServerCombo = BuildDiscordServerSection(_tabPanels[2]);
+        (_aiUrl, _aiToken) = BuildAiPanel(_tabPanels[3]);
         (_gptKey, _gptModel) = BuildGptPanel(_tabPanels[4]);
         (_haUrl, _haToken, _haLights, _haSensors, _haSwitches) = BuildHaPanel(_tabPanels[5]);
         // _haThresholds stored inside BuildHaPanel via instance field
         BuildCalendarPanel(_tabPanels[6]);
+        _tabPanels[AudioFunTab].Controls.Add(new SoundboardSetupPanel(soundboard, discordMic) { Dock = DockStyle.Fill });
 
         // ── Separator lines ───────────────────────────────────────────────────
         var sep1 = new Panel { BackColor = AppTheme.Border };
@@ -312,6 +319,7 @@ public sealed class SettingsDialog : Form
 
         // ── Load current values ───────────────────────────────────────────────
         LoadAllSettings();
+        ShowTab(startTab);
     }
 
     // ── Tab switching ─────────────────────────────────────────────────────────
@@ -620,22 +628,114 @@ public sealed class SettingsDialog : Form
         AddHint(p, "Needed after upgrading or if Discord voice members stop showing.", ref y);
     }
 
-    private static (TextBox url, TextBox key, TextBox workspace) BuildAiPanel(Panel p)
+    /// <summary>One entry in the Discord server dropdown. An empty Id is the automatic choice.</summary>
+    private sealed record ServerChoice(string Id, string Name)
+    {
+        public override string ToString() =>
+            Id.Length == 0 ? "Automatic (follow my voice channel)"
+            : string.IsNullOrEmpty(Name) ? $"Server {Id}"
+            : Name;
+    }
+
+    private ComboBox BuildDiscordServerSection(Panel p)
+    {
+        int y = 310; // below AUTHENTICATION section
+        AddSectionLabel(p, "SERVER TO SHOW", ref y);
+
+        var combo = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            BackColor     = AppTheme.BgCard,
+            ForeColor     = AppTheme.TextPrimary,
+            Font          = AppTheme.FontLabel,
+            Location      = new Point(FieldX, y),
+            Size          = new Size(360, 26),
+        };
+        p.Controls.Add(combo);
+        y += 34;
+
+        AddHint(p, "Sets the server name and messages on the Discord tab. Connect to Discord to list your servers.", ref y);
+
+        var saved = Services.DiscordServerPreference.Load();
+        FillServerCombo(combo, new ServerChoice(saved.Id, saved.Name));
+
+        // Pick up servers joined since BaumDash connected
+        Shown += async (_, _) =>
+        {
+            await _discordSvc.RefreshServersAsync();
+            if (IsDisposed || combo.DroppedDown) return;
+            FillServerCombo(combo, (ServerChoice)combo.SelectedItem!);
+        };
+        return combo;
+    }
+
+    /// <summary>Lists the user's servers, keeping <paramref name="selected"/> even if it isn't among them.</summary>
+    private void FillServerCombo(ComboBox combo, ServerChoice selected)
+    {
+        var choices = _discordSvc.Servers
+            .Select(s => new ServerChoice(s.Key, s.Value))
+            .OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        if (selected.Id.Length > 0 && choices.All(c => c.Id != selected.Id))
+            choices.Insert(0, selected);
+        choices.Insert(0, new ServerChoice("", ""));
+
+        combo.BeginUpdate();
+        combo.Items.Clear();
+        combo.Items.AddRange(choices.ToArray<object>());
+        combo.SelectedIndex = choices.FindIndex(c => c.Id == selected.Id);
+        combo.EndUpdate();
+    }
+
+    private (TextBox url, TextBox token) BuildAiPanel(Panel p)
     {
         int y = 16;
         AddSectionLabel(p, "SERVER URL", ref y);
-        var url = AddField(p, ref y, placeholder: "http://localhost:3001");
-        AddHint(p, "Local: http://localhost:3001   Docker/remote: http://<host>:<port>", ref y);
+        var url = AddField(p, ref y, placeholder: "http://<host>:8100");
+        AddHint(p, "The address of your BaumAI server", ref y);
 
-        AddSectionLabel(p, "API KEY", ref y);
-        var key = AddField(p, ref y);
-        AddHint(p, "AnythingLLM → ⚙ Settings → Security → API Keys → Generate", ref y);
+        AddSectionLabel(p, "PAIRING CODE", ref y);
+        int codeY = y;
+        var code = AddField(p, ref y);
+        code.Width = FieldW - 98;
+        var btnPair = MakeButton("Pair", AppTheme.Accent);
+        btnPair.SetBounds(FieldX + FieldW - 90, codeY, 90, 28);
+        p.Controls.Add(btnPair);
+        AddHint(p, "BaumAI web page → Pair Device → copy the code. It works once and expires after 5 minutes.", ref y);
 
-        AddSectionLabel(p, "WORKSPACE SLUG", ref y);
-        var ws = AddField(p, ref y, placeholder: "my-workspace");
-        AddHint(p, "From the URL: localhost:3001/workspace/{slug}  (lowercase-hyphenated)", ref y);
+        AddSectionLabel(p, "DEVICE TOKEN", ref y);
+        var token = AddField(p, ref y);
+        token.UseSystemPasswordChar = true;
+        AddHint(p, "Filled in by pairing. You can also paste an existing token (bat_…).", ref y);
 
-        return (url, key, ws);
+        btnPair.Click += async (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(code.Text))
+            {
+                ShowStatus("Enter a pairing code first.", success: false);
+                return;
+            }
+
+            btnPair.Enabled = false;
+            try
+            {
+                var issued = await BaumAIService.PairAsync(url.Text, code.Text.Trim());
+                if (IsDisposed) return;
+                token.Text = issued;
+                code.Clear();
+                ShowStatus("Paired with BaumAI. Click Save to keep it.", success: true);
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed) ShowStatus($"Pairing failed: {ex.Message}", success: false);
+            }
+            finally
+            {
+                if (!IsDisposed) btnPair.Enabled = true;
+            }
+        };
+
+        return (url, token);
     }
 
     private static (TextBox key, TextBox model) BuildGptPanel(Panel p)
@@ -1050,17 +1150,11 @@ public sealed class SettingsDialog : Form
         AddSectionLabel(scroll, "DISCORD PANEL TABS  (uncheck to hide)", ref y);
 
         _discordTabCheckboxes = new CheckBox[DiscordTabNames.Length];
-        // Row 1: first 4 tabs; Row 2: last 4 tabs
-        int tabRow1Y = y;
-        int tabRow2Y = y + 26;
-        int[] row1Cols = { 0, 1, 2, 3 };
-        int[] row2Cols = { 4, 5, 6, 7 };
-        int colW = (FieldW - FieldX) / 4;
+        const int tabsPerRow = 5;
+        int colW = (FieldW - FieldX) / tabsPerRow;
 
         for (int i = 0; i < DiscordTabNames.Length; i++)
         {
-            int col = i < 4 ? i : i - 4;
-            int rowY = i < 4 ? tabRow1Y : tabRow2Y;
             var chk = new CheckBox
             {
                 Text      = DiscordTabNames[i],
@@ -1068,14 +1162,14 @@ public sealed class SettingsDialog : Form
                 Font      = AppTheme.FontLabel,
                 ForeColor = AppTheme.TextPrimary,
                 BackColor = Color.Transparent,
-                Location  = new Point(FieldX + col * colW, rowY),
+                Location  = new Point(FieldX + i % tabsPerRow * colW, y + i / tabsPerRow * 26),
                 Size      = new Size(colW, 22),
                 Cursor    = Cursors.Hand,
             };
             _discordTabCheckboxes[i] = chk;
             scroll.Controls.Add(chk);
         }
-        y = tabRow2Y + 26;
+        y += (DiscordTabNames.Length + tabsPerRow - 1) / tabsPerRow * 26;
 
         // ── Status Page URL ───────────────────────────────────────────────────
         y += 2;
@@ -1309,24 +1403,10 @@ public sealed class SettingsDialog : Form
         _discordClientId    .Text = secure.DiscordClientId;
         _discordClientSecret.Text = secure.DiscordClientSecret;
 
-        // AnythingLLM — URL + Workspace from file, key from secure storage
-        try
-        {
-            var path = Path.Combine(AppContext.BaseDirectory, "anythingllm-config.json");
-            if (File.Exists(path))
-            {
-                var cfg = JsonSerializer.Deserialize<AnythingLLMConfig>(
-                    File.ReadAllText(path),
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (cfg != null)
-                {
-                    _aiUrl      .Text = cfg.Url;
-                    _aiWorkspace.Text = cfg.Workspace;
-                }
-            }
-            _aiKey.Text = secure.AnythingLLMApiKey;
-        }
-        catch { }
+        // BaumAI — URL from file, device token from secure storage
+        var aiCfg = BaumAIService.LoadConfig();
+        _aiUrl  .Text = aiCfg.Url;
+        _aiToken.Text = aiCfg.Token;
 
         // ChatGPT — Model from file, key from secure storage
         try
@@ -1518,21 +1598,16 @@ public sealed class SettingsDialog : Form
                 DiscordClientId     = _discordClientId    .Text.Trim(),
                 DiscordClientSecret = _discordClientSecret.Text.Trim(),
                 ChatGptApiKey       = _gptKey             .Text.Trim(),
-                AnythingLLMApiKey   = _aiKey              .Text.Trim(),
+                BaumAIToken         = _aiToken            .Text.Trim(),
                 HaToken             = _haToken            .Text.Trim(),
                 Calendars           = calendars,
             });
 
             // ── Non-sensitive config → JSON files ─────────────────────────────
 
-            // AnythingLLM — URL + Workspace only (no key)
-            File.WriteAllText(Path.Combine(dir, "anythingllm-config.json"),
-                JsonSerializer.Serialize(new AnythingLLMConfig
-                {
-                    Url       = _aiUrl      .Text.Trim(),
-                    ApiKey    = "",   // stored securely
-                    Workspace = _aiWorkspace.Text.Trim(),
-                }, opts));
+            // BaumAI — URL only (no token)
+            File.WriteAllText(Path.Combine(dir, "baumai-config.json"),
+                JsonSerializer.Serialize(new { Url = _aiUrl.Text.Trim() }, opts));
 
             // ChatGPT — Model only (no key)
             File.WriteAllText(Path.Combine(dir, "chatgpt-config.json"),
@@ -1587,6 +1662,8 @@ public sealed class SettingsDialog : Form
                         hiddenTabs.Add(DiscordTabNames[i]);
             }
 
+            var discordServer = (ServerChoice)_discordServerCombo.SelectedItem!;
+
             string statusUrl = _statusUrlBox?.Text.Trim() ?? "";
 
             File.WriteAllText(Path.Combine(dir, "general-config.json"),
@@ -1602,6 +1679,8 @@ public sealed class SettingsDialog : Form
                     HiddenDiscordTabs = hiddenTabs,
                     ReleaseChannel    = channel,
                     StatusUrl         = statusUrl,
+                    DiscordServerId   = discordServer.Id,
+                    DiscordServerName = discordServer.Name,
                 }, opts));
 
             // Apply channel immediately without restart
@@ -1675,12 +1754,13 @@ public sealed class SettingsDialog : Form
     // Non-sensitive config files included in backup
     private static readonly string[] BackupFiles =
     {
-        "anythingllm-config.json",
+        "baumai-config.json",
         "chatgpt-config.json",
         "ha-config.json",
         "app-shortcuts.json",
         "general-config.json",
         "weather-config.json",
+        "soundboard-config.json",
     };
 
     // Key used to embed secrets in the backup JSON
@@ -1772,8 +1852,6 @@ public sealed class SettingsDialog : Form
                 // API keys were embedded in the JSON config files
                 if (TryExtractJsonSecret(backup, "chatgpt-config.json",     "ApiKey", out var gptKey))
                     payload.ChatGptApiKey = gptKey;
-                if (TryExtractJsonSecret(backup, "anythingllm-config.json", "ApiKey", out var aiKey))
-                    payload.AnythingLLMApiKey = aiKey;
                 if (TryExtractJsonSecret(backup, "ha-config.json",          "Token",  out var haToken))
                     payload.HaToken = haToken;
 

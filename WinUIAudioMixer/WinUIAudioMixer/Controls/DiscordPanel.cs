@@ -6,19 +6,18 @@ using WinUIAudioMixer.Services;
 namespace WinUIAudioMixer.Controls;
 
 /// <summary>
-/// Right panel – togglable between Discord voice/chat view and AnythingLLM AI chat.
+/// Right panel – togglable between Discord voice/chat view and BaumAI chat.
 /// Tab bar sits at the top; toggle buttons switch the active view.
 /// </summary>
 public sealed class DiscordPanel : UserControl
 {
     private readonly DiscordService       _discord;
-    private readonly AnythingLLMService?  _aiSvc;
-    private readonly string?              _guildFilter;
+    private readonly BaumAIService        _aiSvc;
 
     // State
     private DiscordConnectionState _connState  = DiscordConnectionState.Disconnected;
     private List<DiscordMember>    _members    = new();
-    private enum                   ActiveTab   { Discord, Ai, ChatGpt, Pc, Calendar, Ha, Apps, Status }
+    private enum                   ActiveTab   { Discord, Ai, ChatGpt, Pc, Calendar, Ha, Apps, Status, Fun }
     private ActiveTab              _activeTab  = ActiveTab.Discord;
     private bool                   _aiWelcomed = false;
 
@@ -31,6 +30,9 @@ public sealed class DiscordPanel : UserControl
     private readonly Button _tabHa;
     private readonly Button _tabApps;
     private readonly Button _tabStatus;
+    private readonly Button _tabFun;
+    // Tracked here because Button.Visible also reads false while the window itself is hidden
+    private readonly HashSet<Button> _hiddenTabs = new();
 
     // Status panel
     private readonly Panel    _statusPanel;
@@ -70,6 +72,8 @@ public sealed class DiscordPanel : UserControl
     private readonly TextBox     _aiInput;
     private readonly Button      _aiMic;
     private readonly Button      _aiSend;
+    private bool                     _aiBusy;        // waiting on BaumAI
+    private CancellationTokenSource? _aiRecording;   // non-null while the mic is open
 
     // ChatGPT controls (inside _chatGptPanel)
     private readonly ChatGptService? _chatGptSvc;
@@ -99,6 +103,10 @@ public sealed class DiscordPanel : UserControl
     // App shortcuts panel
     private readonly AppShortcutsPanel _appsPanel;
 
+    // Audio Fun soundboard panel (null when no soundboard service was supplied)
+    private readonly SoundboardPanel? _funPanel;
+    public event Action? SoundboardSetupRequested;
+
     // Layout constants
     private const int TabBarH     = 54;
     private const int VoiceListY  = 108 + TabBarH;              // 162
@@ -106,13 +114,13 @@ public sealed class DiscordPanel : UserControl
     private const int ChatHeaderY = VoiceListY + VoiceListH + 12; // 334
     private const int ChatY       = ChatHeaderY + 30;             // 364
 
-    public DiscordPanel(DiscordService discord, AnythingLLMService? aiSvc = null, ChatGptService? chatGptSvc = null, GoogleCalendarService? calSvc = null, HomeAssistantService? haSvc = null, string? statusUrl = null)
+    public DiscordPanel(DiscordService discord, BaumAIService aiSvc, ChatGptService? chatGptSvc = null, GoogleCalendarService? calSvc = null, HomeAssistantService? haSvc = null, string? statusUrl = null, SoundboardService? soundboardSvc = null)
     {
         _discord     = discord;
         _aiSvc       = aiSvc;
         _chatGptSvc  = chatGptSvc;
         _haSvc       = haSvc;
-        _guildFilter = LoadGuildFilter();
+        _discord.PreferredServer = DiscordServerPreference.Load();
 
         BackColor = AppTheme.BgPanel;
         SetStyle(ControlStyles.OptimizedDoubleBuffer |
@@ -142,6 +150,9 @@ public sealed class DiscordPanel : UserControl
 
         _tabStatus = MakeTabButton("Status", active: false);
         _tabStatus.Click += (_, _) => SwitchTab(ActiveTab.Status);
+
+        _tabFun = MakeTabButton("Audio Fun", active: false);
+        _tabFun.Click += (_, _) => SwitchTab(ActiveTab.Fun);
 
         // ── Discord controls ──────────────────────────────────────────────────
         bool configured = discord.IsConfigured;
@@ -215,7 +226,7 @@ public sealed class DiscordPanel : UserControl
             ForeColor       = AppTheme.TextPrimary,
             Font            = AppTheme.FontLabel,
             BorderStyle     = BorderStyle.None,
-            PlaceholderText = "Ask AnythingLLM…",
+            PlaceholderText = "Ask BaumAI…",
         };
         _aiInput.KeyDown += (_, e) =>
         {
@@ -227,7 +238,7 @@ public sealed class DiscordPanel : UserControl
         };
 
         _aiMic = MakeFlatButton("MIC", AppTheme.BgCard, 42, 38);
-        _aiMic.Click += async (_, _) => await OnMicClickAsync(_aiInput, _aiMic);
+        _aiMic.Click += async (_, _) => await OnAiMicClickAsync();
 
         _aiSend = MakeFlatButton("Send", AppTheme.Accent, 72, 38);
         _aiSend.Click += async (_, _) => await OnAiSendAsync();
@@ -283,6 +294,15 @@ public sealed class DiscordPanel : UserControl
         // App shortcuts panel
         _appsPanel = new AppShortcutsPanel { Visible = false };
 
+        // Audio Fun soundboard panel
+        if (soundboardSvc != null)
+        {
+            _funPanel = new SoundboardPanel(soundboardSvc) { Visible = false };
+            _funPanel.SetupRequested += () => SoundboardSetupRequested?.Invoke();
+        }
+        else
+            HideTab(_tabFun, true);
+
         // ── Status panel ──────────────────────────────────────────────────────
         _statusUrl    = statusUrl ?? "";
         _statusWebView = new WebView2
@@ -304,9 +324,10 @@ public sealed class DiscordPanel : UserControl
         {
             _statusLabel, _connectButton, _refreshButton, _micButton, _streamButton,
             _memberListPanel, _chatBox,
-            _tabDiscord, _tabAi, _tabChatGpt, _tabPc, _tabCalendar, _tabHa, _tabApps, _tabStatus,
+            _tabDiscord, _tabAi, _tabChatGpt, _tabPc, _tabCalendar, _tabHa, _tabApps, _tabStatus, _tabFun,
             _aiPanel, _chatGptPanel, _pcPanel, _calendarPanel, _haPanel, _appsPanel, _statusPanel,
         });
+        if (_funPanel != null) Controls.Add(_funPanel);
 
         if (configured)
             HandleCreated += (_, _) => BeginInvoke(OnConnectClick, this, EventArgs.Empty);
@@ -342,11 +363,20 @@ public sealed class DiscordPanel : UserControl
             var tabDefs = new (Button btn, int width)[]
             {
                 (_tabDiscord,  84), (_tabAi,      80), (_tabChatGpt, 84),
-                (_tabPc,       80), (_tabCalendar, 90), (_tabHa,     102), (_tabApps, 62), (_tabStatus, 68),
+                (_tabPc,       80), (_tabCalendar, 90), (_tabHa,     102), (_tabApps, 62), (_tabStatus, 68), (_tabFun, 92),
             };
-            foreach (var (btn, bw) in tabDefs)
+
+            // At 1920 wide the full set of tabs is wider than the panel — shrink to fit
+            var   shown = tabDefs.Where(t => !_hiddenTabs.Contains(t.btn)).ToArray();
+            int   gaps  = 6 * Math.Max(0, shown.Length - 1);
+            float scale = Math.Min(1f, (float)Math.Max(1, cw - gaps) / Math.Max(1, shown.Sum(t => t.width)));
+            var   font  = scale < 1f ? AppTheme.FontButton : AppTheme.FontPanelSub;
+            foreach (var (btn, width) in shown)
             {
-                if (btn.Visible) { btn.SetBounds(tx, 8, bw, 38); tx += bw + 6; }
+                int bw = (int)(width * scale);
+                btn.Font = font;
+                btn.SetBounds(tx, 8, bw, 38);
+                tx += bw + 6;
             }
         }
 
@@ -371,6 +401,7 @@ public sealed class DiscordPanel : UserControl
         _haPanel       .SetBounds(0, TabBarH, w, h - TabBarH);
         _appsPanel     .SetBounds(0, TabBarH, w, h - TabBarH);
         _statusPanel   .SetBounds(0, TabBarH, w, h - TabBarH);
+        _funPanel     ?.SetBounds(0, TabBarH, w, h - TabBarH);
         _statusWebView .SetBounds(0, 0, w, h - TabBarH);
         LayoutPcPanel();
 
@@ -404,6 +435,7 @@ public sealed class DiscordPanel : UserControl
         bool ha       = tab == ActiveTab.Ha;
         bool apps     = tab == ActiveTab.Apps;
         bool status   = tab == ActiveTab.Status;
+        bool fun      = tab == ActiveTab.Fun;
 
         _aiPanel       .Visible = ai;
         _chatGptPanel  .Visible = gpt;
@@ -412,6 +444,7 @@ public sealed class DiscordPanel : UserControl
         _haPanel       .Visible = ha;
         _appsPanel     .Visible = apps;
         _statusPanel   .Visible = status;
+        if (_funPanel != null) _funPanel.Visible = fun;
 
         bool connected = _connState == DiscordConnectionState.Connected;
         _statusLabel    .Visible = discord;
@@ -432,6 +465,7 @@ public sealed class DiscordPanel : UserControl
             (_tabHa,       ha),
             (_tabApps,     apps),
             (_tabStatus,   status),
+            (_tabFun,      fun),
         })
         {
             btn.BackColor = active ? AppTheme.BgCard     : Color.Transparent;
@@ -441,17 +475,10 @@ public sealed class DiscordPanel : UserControl
         if (ai && !_aiWelcomed)
         {
             _aiWelcomed = true;
-            if (_aiSvc == null || !_aiSvc.IsConfigured)
-                AppendAiMessage("System",
-                    "AnythingLLM is not configured.\n" +
-                    "Edit anythingllm-config.json next to the exe:\n" +
-                    "  • url       — e.g. http://localhost:3001\n" +
-                    "  • apiKey    — your AnythingLLM API key\n" +
-                    "  • workspace — your workspace slug\n" +
-                    "Then restart BaumDash.",
-                    AppTheme.Warning);
+            if (_aiSvc.IsConfigured)
+                AppendAiMessage("System", "Ready. Press MIC and talk, or type a message.", AppTheme.Success);
             else
-                _ = ShowReadyWithWorkspacesAsync();
+                ShowAiNotConfigured();
         }
 
         if (gpt && !_chatGptWelcomed)
@@ -595,28 +622,6 @@ public sealed class DiscordPanel : UserControl
         }
     }
 
-    private async Task ShowReadyWithWorkspacesAsync()
-    {
-        if (_aiSvc == null) return;
-
-        var workspaces = await _aiSvc.GetWorkspacesAsync();
-        if (workspaces != null && workspaces.Count > 0)
-        {
-            var lines = string.Join("\n", workspaces.Select(w => $"  • {w.Slug}  ({w.Name})"));
-            var current = _aiSvc.Workspace;
-            bool valid = workspaces.Any(w => w.Slug == current);
-            var color  = valid ? AppTheme.Success : AppTheme.Warning;
-            var status = valid
-                ? $"Ready — using workspace \"{current}\"."
-                : $"Workspace \"{current}\" not found!\n\nAvailable slugs — update anythingllm-config.json:\n{lines}";
-            AppendAiMessage("System", status, color);
-        }
-        else
-        {
-            AppendAiMessage("System", "Ready — ask me anything!", AppTheme.Success);
-        }
-    }
-
     // ── Speech-to-text ────────────────────────────────────────────────────────
 
     private async Task OnMicClickAsync(TextBox inputBox, Button micBtn)
@@ -668,37 +673,105 @@ public sealed class DiscordPanel : UserControl
 
     // ── AI chat ───────────────────────────────────────────────────────────────
 
+    private void ShowAiNotConfigured() =>
+        AppendAiMessage("System",
+            "BaumAI is not set up yet.\n" +
+            "Open Settings → BAUM AI, enter your server URL and pair this PC.",
+            AppTheme.Warning);
+
     private async Task OnAiSendAsync()
     {
         var q = _aiInput.Text.Trim();
-        if (string.IsNullOrEmpty(q)) return;
+        if (string.IsNullOrEmpty(q) || _aiBusy || _aiRecording != null) return;
 
-        if (_aiSvc == null || !_aiSvc.IsConfigured)
-        {
-            AppendAiMessage("System", "AnythingLLM not configured — see anythingllm-config.json.", AppTheme.Warning);
-            return;
-        }
+        if (!_aiSvc.IsConfigured) { ShowAiNotConfigured(); return; }
 
         _aiInput.Clear();
-        _aiSend.Enabled = false;
-        _aiSend.Text    = "…";
-        AppendAiMessage("You", q, AppTheme.Accent);
+        SetAiBusy(true);
+        try     { await AskAiAsync(q); }
+        finally { SetAiBusy(false); }
+        if (!IsDisposed) _aiInput.Focus();
+    }
 
+    /// <summary>
+    /// Records a message, transcribes it and sends it. Recording ends when the
+    /// speaker pauses, or when the button is pressed again.
+    /// </summary>
+    private async Task OnAiMicClickAsync()
+    {
+        if (_aiRecording != null) { _aiRecording.Cancel(); return; }
+        if (_aiBusy || _isListening) return;
+
+        if (!_aiSvc.IsConfigured) { ShowAiNotConfigured(); return; }
+
+        byte[]? wav;
+        _isListening     = true;
+        _aiRecording     = new CancellationTokenSource();
+        _aiSend.Enabled  = false;
+        _aiMic.Text      = "●REC";
+        _aiMic.BackColor = AppTheme.Danger;
         try
         {
-            var answer = await _aiSvc.ChatAsync(q);
-            AppendAiMessage("AI", answer, AppTheme.TextPrimary);
+            wav = await VoiceRecorder.RecordAsync(_aiRecording.Token);
+        }
+        catch (Exception ex)
+        {
+            CrashLogger.Error("Microphone recording failed", ex);
+            AppendAiMessage("Error",
+                $"Couldn't record from the microphone: {ex.Message}\n" +
+                "Check the Windows input device and microphone privacy settings.",
+                AppTheme.Danger);
+            return;
+        }
+        finally
+        {
+            _aiRecording.Dispose();
+            _aiRecording = null;
+            _isListening = false;
+            if (!IsDisposed)
+            {
+                _aiMic.Text      = "MIC";
+                _aiMic.BackColor = AppTheme.BgCard;
+                _aiSend.Enabled  = true;
+            }
+        }
+
+        SetAiBusy(true);
+        try
+        {
+            var text = wav == null ? "" : await _aiSvc.TranscribeAsync(wav);
+            if (text.Length == 0)
+                AppendAiMessage("System", "I didn't hear anything. Press MIC to try again.", AppTheme.Warning);
+            else
+                await AskAiAsync(text);
         }
         catch (Exception ex)
         {
             AppendAiMessage("Error", ex.Message, AppTheme.Danger);
         }
-        finally
+        finally { SetAiBusy(false); }
+    }
+
+    private async Task AskAiAsync(string question)
+    {
+        AppendAiMessage("You", question, AppTheme.Accent);
+        try
         {
-            _aiSend.Enabled = true;
-            _aiSend.Text    = "Send";
-            _aiInput.Focus();
+            AppendAiMessage("BaumAI", await _aiSvc.ChatAsync(question), AppTheme.TextPrimary);
         }
+        catch (Exception ex)
+        {
+            AppendAiMessage("Error", ex.Message, AppTheme.Danger);
+        }
+    }
+
+    private void SetAiBusy(bool busy)
+    {
+        _aiBusy = busy;
+        if (IsDisposed) return;
+        _aiSend.Enabled = !busy;
+        _aiMic .Enabled = !busy;
+        _aiSend.Text    = busy ? "…" : "Send";
     }
 
     private async Task OnChatGptSendAsync()
@@ -750,6 +823,7 @@ public sealed class DiscordPanel : UserControl
 
     private void AppendAiMessage(string role, string text, Color color)
     {
+        if (IsDisposed) return;
         _aiHistory.SelectionStart  = _aiHistory.TextLength;
         _aiHistory.SelectionLength = 0;
         _aiHistory.SelectionColor  = color;
@@ -782,7 +856,7 @@ public sealed class DiscordPanel : UserControl
             // Apply current service state to buttons immediately (don't wait for events)
             OnMicMuteChanged(_discord.IsMicMuted);
             OnStreamingStateChanged(_discord.IsStreaming);
-            PopulateChatHistory();
+            PopulateChatHistory(maxMessages: 10);
         }
         Invalidate();
     }
@@ -796,9 +870,12 @@ public sealed class DiscordPanel : UserControl
         finally { _chatBox.ReadOnly = true; }
     }
 
-    private void PopulateChatHistory()
+    private void PopulateChatHistory(int maxMessages)
     {
-        var recent = _discord.RecentMessages;
+        var recent = _discord.RecentMessages
+            .Where(_discord.IsFromShownServer)
+            .TakeLast(maxMessages)
+            .ToList();
         if (recent.Count == 0) return;
 
         ChatAppend(() =>
@@ -830,9 +907,9 @@ public sealed class DiscordPanel : UserControl
         _statusLabel.Text = _connState switch
         {
             DiscordConnectionState.Connecting => "Connecting…",
-            DiscordConnectionState.Connected  => string.IsNullOrEmpty(_discord.CurrentGuildName)
+            DiscordConnectionState.Connected  => string.IsNullOrEmpty(_discord.DisplayServerName)
                                                     ? "Connected"
-                                                    : $"● {_discord.CurrentGuildName}",
+                                                    : $"● {_discord.DisplayServerName}",
             DiscordConnectionState.Error      => "Failed – Discord not running?",
             _                                 => "Not connected",
         };
@@ -896,10 +973,7 @@ public sealed class DiscordPanel : UserControl
     {
         if (InvokeRequired) { BeginInvoke(() => OnMessageReceived(msg)); return; }
 
-        if (_guildFilter != null &&
-            !string.IsNullOrEmpty(msg.GuildId) &&
-            msg.GuildId != _guildFilter)
-            return;
+        if (!_discord.IsFromShownServer(msg)) return;
 
         ChatAppend(() =>
         {
@@ -1555,17 +1629,20 @@ public sealed class DiscordPanel : UserControl
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static string? LoadGuildFilter()
+    /// <summary>Applies the saved Discord server choice at runtime (called after settings save).</summary>
+    public void ApplyServerPreference()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "discord-server-id.txt");
-        if (!File.Exists(path)) return null;
-        var id = File.ReadAllText(path).Trim();
-        return string.IsNullOrEmpty(id) ? null : id;
+        var preference = DiscordServerPreference.Load();
+        if (preference.Id == _discord.PreferredServer.Id) return;
+
+        _discord.PreferredServer = preference;   // raises GuildChanged, which updates the header
+        ChatAppend(_chatBox.Clear);
+        PopulateChatHistory(maxMessages: int.MaxValue);
     }
 
     /// <summary>
     /// Shows/hides Discord panel tabs based on the supplied list of names to hide.
-    /// Tab names: "Discord", "AI Chat", "ChatGPT", "PC Perf", "Calendar", "Home Asst", "Apps", "Status"
+    /// Tab names: "Discord", "AI Chat", "ChatGPT", "PC Perf", "Calendar", "Home Asst", "Apps", "Status", "Audio Fun"
     /// </summary>
     public void ApplyTabVisibility(IReadOnlyList<string> hiddenTabs)
     {
@@ -1579,20 +1656,28 @@ public sealed class DiscordPanel : UserControl
             ("Home Asst", _tabHa,       ActiveTab.Ha),
             ("Apps",      _tabApps,     ActiveTab.Apps),
             ("Status",    _tabStatus,   ActiveTab.Status),
+            ("Audio Fun", _tabFun,      ActiveTab.Fun),
         };
 
         foreach (var (name, btn, _) in map)
-            btn.Visible = !hiddenTabs.Contains(name);
+            HideTab(btn, hiddenTabs.Contains(name) || (btn == _tabFun && _funPanel == null));
 
         // If the active tab was hidden, switch to the first visible tab
         var current = map.FirstOrDefault(m => m.tab == _activeTab);
-        if (current != default && !current.btn.Visible)
+        if (current != default && _hiddenTabs.Contains(current.btn))
         {
-            var first = map.FirstOrDefault(m => m.btn.Visible);
+            var first = map.FirstOrDefault(m => !_hiddenTabs.Contains(m.btn));
             if (first != default) SwitchTab(first.tab);
         }
 
         LayoutAll();
+    }
+
+    private void HideTab(Button tab, bool hide)
+    {
+        tab.Visible = !hide;
+        if (hide) _hiddenTabs.Add(tab);
+        else      _hiddenTabs.Remove(tab);
     }
 
     private static Button MakeTabButton(string text, bool active) =>
@@ -1624,6 +1709,7 @@ public sealed class DiscordPanel : UserControl
     {
         if (disposing)
         {
+            _aiRecording?.Cancel();
             _pcTimer?.Stop();
             _pcTimer?.Dispose();
             _haTimer?.Stop();
