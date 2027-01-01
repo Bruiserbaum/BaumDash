@@ -101,7 +101,9 @@ Windows can't add sound to a real microphone, so BaumDash mixes your mic and the
 1. **Microphone** and **speakers**: the same ones as in the Audio Devices panel.
 2. **Virtual cable**: download [VB-CABLE](https://vb-audio.com/Cable/) (free), run its setup as administrator and restart the PC.
 3. **Mic feed**: turn it on. It resumes by itself on later launches.
-4. **Discord**: tap **DO IT FOR ME** and BaumDash switches Discord to the cable while the feed is on, and back when it stops or BaumDash closes. To do it by hand, in Discord → Voice & Video set **Input Device** to `CABLE Output` and **Noise Suppression** to `None`. Otherwise Discord filters out applause as background noise.
+4. **Discord**: tap **DO IT FOR ME** and BaumDash switches Discord to the cable while the feed is on, and back when it stops or BaumDash closes. To do it by hand, in Discord → Voice & Video set **Input Device** to `CABLE Output`.
+
+Either way, set Discord's **Input Profile** to **Studio**. The others can filter out everything except your voice, so people hear you but not the sounds. BaumDash warns you when it can see that Discord's noise suppression is on or its input isn't the cable.
 
 - 12 starter sounds are built in. **+** adds your own (MP3, WAV, M4A, WMA or FLAC, up to 60 seconds), with loudness evened out automatically
 - Right-click or press and hold a sound to remove it. Right-click **+** to restore starter sounds

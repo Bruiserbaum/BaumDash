@@ -147,7 +147,7 @@ public sealed class SoundboardPanel : UserControl
 
         (string text, Color color) = state switch
         {
-            FeedState.Live when status.Problem != null => (status.Problem, AppTheme.Warning),
+            FeedState.Live when (status.Problem ?? _svc.DiscordProblem) is { } problem => (problem, AppTheme.Warning),
             FeedState.Live    => (_svc.Config.SwitchDiscord ? "Live." : $"Live. Discord's Input Device should be {status.CableMic}.", AppTheme.Success),
             FeedState.NoCable => ("Not set up yet. Tap SETUP to connect it to Discord.", AppTheme.Warning),
             FeedState.Error   => (status.Problem ?? "The mic feed could not start.", AppTheme.Danger),
