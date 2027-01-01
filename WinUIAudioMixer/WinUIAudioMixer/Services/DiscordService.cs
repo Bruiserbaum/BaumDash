@@ -63,6 +63,7 @@ public sealed class DiscordService : IDisposable
     public event Action<bool>?                   StreamingStateChanged;
     /// <summary>Raised once Discord has authorised us, when voice settings can be read and changed.</summary>
     public event Action?                         VoiceReady;
+    public event Action?                         VoiceSettingsChanged;
 
     public bool IsVoiceReady => _voiceReady && State == DiscordConnectionState.Connected;
     private volatile bool _voiceReady;
@@ -235,6 +236,7 @@ public sealed class DiscordService : IDisposable
                 case "VOICE_SETTINGS_UPDATE":
                     _micMuted = data?["mute"]?.GetValue<bool>() ?? _micMuted;
                     MicMuteChanged?.Invoke(_micMuted);
+                    VoiceSettingsChanged?.Invoke();
                     break;
 
                 case "VOICE_CHANNEL_SELECT":

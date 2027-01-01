@@ -5,7 +5,8 @@ namespace WinUIAudioMixer.Services;
 /// <summary>
 /// Points Discord's input at the virtual cable while the mic feed is live, and back at the user's
 /// own mic when it stops. Discord also undoes this itself if BaumDash disconnects, so closing the
-/// dashboard never leaves the user silent in a call.
+/// dashboard never leaves the user silent in a call. Switching is optional, but Discord's settings
+/// are always checked for anything that would keep sounds out of the call.
 /// </summary>
 public sealed class DiscordMicSwitcher : IDisposable
 {
@@ -16,7 +17,7 @@ public sealed class DiscordMicSwitcher : IDisposable
     private readonly SemaphoreSlim     _gate = new(1, 1);
     private Original? _original; // set while Discord is switched over
 
-    /// <summary>What to tell the user, and whether it is good news. Null when switching is off.</summary>
+    /// <summary>What to tell the user, and whether it is good news. Null when there is nothing to report.</summary>
     public (string Text, bool Ok)? Status { get; private set; }
 
     /// <summary>Raised on a background thread.</summary>
@@ -27,6 +28,7 @@ public sealed class DiscordMicSwitcher : IDisposable
         _discord    = discord;
         _soundboard = soundboard;
         _discord.VoiceReady             += ApplyAsync;
+        _discord.VoiceSettingsChanged   += ApplyAsync;
         _discord.ConnectionStateChanged += OnConnectionChanged;
         _soundboard.StatusChanged       += ApplyAsync;
     }
@@ -44,6 +46,8 @@ public sealed class DiscordMicSwitcher : IDisposable
             Status = ("Discord couldn't be switched. Set it by hand using the values below.", false);
         }
         finally { _gate.Release(); }
+        _soundboard.ReportDiscordProblem(
+            _discord.IsVoiceReady && _soundboard.Status.State == FeedState.Live && Status is { Ok: false } s ? s.Text : null);
         StatusChanged?.Invoke();
     });
 
@@ -58,22 +62,23 @@ public sealed class DiscordMicSwitcher : IDisposable
             return enabled ? ("Waiting for Discord. Connect on the Discord tab first.", false) : null;
         }
 
-        if (!enabled || feed.State != FeedState.Live)
+        if ((!enabled || feed.State != FeedState.Live) && _original != null)
         {
-            if (_original != null)
-            {
-                await _discord.SetVoiceSettingsAsync(Settings(_original.DeviceId, _original.NoiseSuppression));
-                _original = null;
-            }
+            await _discord.SetVoiceSettingsAsync(Settings(_original.DeviceId, _original.NoiseSuppression));
+            _original = null;
+        }
+
+        if (feed.State != FeedState.Live)
+        {
             return enabled ? ("Discord switches over when the mic feed is on.", false) : null;
         }
 
-        if (_original == null)
-        {
-            var current = await _discord.GetVoiceSettingsAsync();
-            if (current?["input"] is not { } input)
-                return ("Discord didn't answer. Try Reauthorize Discord on the DISCORD tab.", false);
+        var current = await _discord.GetVoiceSettingsAsync();
+        if (current?["input"] is not { } input)
+            return ("Discord didn't answer. Try Reauthorize Discord on the DISCORD tab.", false);
 
+        if (enabled && _original == null)
+        {
             var cable = input["available_devices"]?.AsArray().FirstOrDefault(d =>
                 (d?["name"]?.GetValue<string>() ?? "").StartsWith(feed.CableMic, StringComparison.OrdinalIgnoreCase));
             if (cable?["id"]?.GetValue<string>() is not { } cableId)
@@ -87,8 +92,23 @@ public sealed class DiscordMicSwitcher : IDisposable
             if (result?["input"]?["device_id"]?.GetValue<string>() != cableId)
                 return ("Discord refused the change. Set it by hand using the values below.", false);
             _original = original;
+            current   = await _discord.GetVoiceSettingsAsync();
+            if (current?["input"] is not { } switched)
+                return ("Discord didn't answer. Try Reauthorize Discord on the DISCORD tab.", false);
+            input = switched;
         }
-        return ($"Discord is using {feed.CableMic}. It goes back to your own mic when the feed stops.", true);
+
+        string? selected = input["device_id"]?.GetValue<string>();
+        string  name     = input["available_devices"]?.AsArray()
+                               .FirstOrDefault(d => d?["id"]?.GetValue<string>() == selected)?["name"]?.GetValue<string>() ?? "another input";
+        if (!name.StartsWith(feed.CableMic, StringComparison.OrdinalIgnoreCase))
+            return ($"Discord is listening to {name}, so sounds won't be heard. Set Input Device to {feed.CableMic}.", false);
+
+        if (current["noise_suppression"]?.GetValue<bool>() == true)
+            return ("Discord's noise suppression is filtering out the sounds. Set Input Profile to Studio in Discord.", false);
+
+        // Discord doesn't tell other apps which Input Profile is in use, so this can't be checked
+        return ($"Discord is using {feed.CableMic}. If sounds don't come through, set Input Profile to Studio in Discord.", true);
     }
 
     private static JsonObject Settings(string deviceId, bool noiseSuppression) => new()
@@ -100,6 +120,7 @@ public sealed class DiscordMicSwitcher : IDisposable
     public void Dispose()
     {
         _discord.VoiceReady             -= ApplyAsync;
+        _discord.VoiceSettingsChanged   -= ApplyAsync;
         _discord.ConnectionStateChanged -= OnConnectionChanged;
         _soundboard.StatusChanged       -= ApplyAsync;
     }

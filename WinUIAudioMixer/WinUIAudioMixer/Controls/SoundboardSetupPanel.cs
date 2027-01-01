@@ -133,7 +133,7 @@ internal sealed class SoundboardSetupPanel : UserControl
             _discordValues.Text =
                 $"Input Device:  {(cable == null ? "CABLE Output (after step 3)" : SoundboardService.FarEnd(cable.Name))}\n" +
                 $"Output Device:  {speaker?.Name ?? "your speakers or headphones"}\n" +
-                "Noise Suppression:  None (otherwise Discord removes applause as background noise)";
+                "Input Profile:  Studio (the others can filter out everything except your voice)";
         }
         catch (Exception ex) { CrashLogger.Error("Soundboard setup check failed", ex); }
         finally { _checking = false; }
@@ -153,11 +153,11 @@ internal sealed class SoundboardSetupPanel : UserControl
         SetToggle(_feedButton, cfg.FeedOn, "MIC FEED ON", "TURN ON");
 
         var discord = _discordMic.Status;
-        _discordStep.Set(cfg.SwitchDiscord && discord is { Ok: true },
-            cfg.SwitchDiscord
-                ? discord?.Text ?? "Switching…"
+        _discordStep.Set(discord is { Ok: true },
+            discord?.Text ?? (cfg.SwitchDiscord
+                ? "Switching…"
                 : "BaumDash can switch Discord over whenever the mic feed is on, and back when it's off. " +
-                  "Or set these yourself in Discord under Voice & Video:");
+                  "Or set these yourself in Discord under Voice & Video:"));
         SetToggle(_discordButton, cfg.SwitchDiscord, "AUTOMATIC: ON", "DO IT FOR ME");
     }
 

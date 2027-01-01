@@ -68,6 +68,9 @@ public sealed class SoundboardService : IDisposable
     public SoundboardConfig Config { get; }
     public FeedStatus       Status => _status;
 
+    /// <summary>A Discord setting that keeps sounds out of the call, or null.</summary>
+    public string? DiscordProblem { get; private set; }
+
     /// <summary>Raised on a background thread.</summary>
     public event Action? StatusChanged;
 
@@ -216,6 +219,13 @@ public sealed class SoundboardService : IDisposable
         }
         Refresh();
     });
+
+    public void ReportDiscordProblem(string? problem)
+    {
+        if (problem == DiscordProblem) return;
+        DiscordProblem = problem;
+        StatusChanged?.Invoke();
+    }
 
     private void Refresh()
     {
