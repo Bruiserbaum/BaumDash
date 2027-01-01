@@ -105,10 +105,10 @@ public sealed class DiscordMicSwitcher : IDisposable
             return ($"Discord is listening to {name}, so sounds won't be heard. Set Input Device to {feed.CableMic}.", false);
 
         if (current["noise_suppression"]?.GetValue<bool>() == true)
-            return ("Discord's noise suppression is filtering out the sounds. Set Input Profile to Studio in Discord.", false);
+            return ("Discord's noise suppression is filtering out the sounds. Set it to None in Discord.", false);
 
-        // Discord doesn't tell other apps which Input Profile is in use, so this can't be checked
-        return ($"Discord is using {feed.CableMic}. If sounds don't come through, set Input Profile to Studio in Discord.", true);
+        // Discord's Input Profile and Krisp aren't documented as part of this flag, so keep the hint
+        return ($"Discord is using {feed.CableMic}. If sounds don't come through, set Noise Suppression to None in Discord.", true);
     }
 
     private static JsonObject Settings(string deviceId, bool noiseSuppression) => new()

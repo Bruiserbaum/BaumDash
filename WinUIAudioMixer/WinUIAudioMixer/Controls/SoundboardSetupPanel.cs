@@ -133,7 +133,7 @@ internal sealed class SoundboardSetupPanel : UserControl
             _discordValues.Text =
                 $"Input Device:  {(cable == null ? "CABLE Output (after step 3)" : SoundboardService.FarEnd(cable.Name))}\n" +
                 $"Output Device:  {speaker?.Name ?? "your speakers or headphones"}\n" +
-                "Input Profile:  Studio (the others can filter out everything except your voice)";
+                "Noise Suppression:  None (otherwise people hear your voice but not the sounds)";
         }
         catch (Exception ex) { CrashLogger.Error("Soundboard setup check failed", ex); }
         finally { _checking = false; }
